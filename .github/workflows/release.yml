@@ -1,11 +1,14 @@
 # Release of the Huda desktop packages (docs/desktop-build.md, Signing and acceptance
-# boundaries).
+# boundaries). This is the repository's only workflow. CI, secret scanning, dependency audits
+# and workflow linting run on the developer's machine (`make ci`, `make security` and the git
+# hooks in .pre-commit-config.yaml); nothing here starts on a branch push, a pull request or a
+# schedule.
 #
-# A tag `v<version>` pushed on `main` runs the full CI, builds and packages the four native
-# targets, signs every package and the combined checksum list, and publishes a GitHub release
-# with the changelog section as its notes. Started by hand (`make github-workflow
-# WORKFLOW=release.yml`) it is a dry run: the same packages and signatures, kept as workflow
-# artifacts, nothing published.
+# A tag `v<version>` pushed on `main` runs the checks on the four native targets, builds and
+# packages them, signs every package and the combined checksum list, and publishes a GitHub
+# release with the changelog section as its notes. Started by hand (`make github-workflow`) it
+# is a dry run: the same checks, packages and signatures, kept as workflow artifacts, nothing
+# published.
 #
 # Signing: Sigstore cosign, keyless, with the run's own identity. It needs no stored secret,
 # and no workflow in this repository may use one (`make check-workflows`). The packages carry
@@ -62,8 +65,8 @@ jobs:
             echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main. Only commits on main are released."
             exit 1
           fi
-      - name: No stored secret, every action pinned
-        run: make check-workflows
+      - name: No stored secret, every action pinned, no secret file tracked
+        run: make check-workflows check-secret-files
       # Refuses when the tag is not the version of Cargo.toml, or the changelog has no section
       # for it. The notes are written here, so the job that publishes needs no checkout.
       - name: The version may be released
@@ -96,11 +99,57 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Every check of CI on the four targets, on this exact commit, before anything is packaged.
-  ci:
-    name: ci
+  # The checks of `make ci` on the four native targets, on this exact commit, before anything
+  # is signed. The developer's machine checks its own target before every push; the other
+  # targets are checked only here. Every runner builds for its own architecture; Rosetta or a
+  # cross build is refused.
+  checks:
+    name: checks (${{ matrix.target }})
     needs: preflight
-    uses: ./.github/workflows/ci.yml
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-26
+          - target: x86_64-apple-darwin
+            os: macos-26-intel
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: The runner and the compiler are native
+        run: python scripts/check_native_host.py "$TARGET"
+      - name: Cargo.lock is complete
+        run: cargo fetch --locked
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --locked --target "$TARGET" --all-targets --all-features -- -D warnings
+      - name: source and offline invariants
+        run: |
+          python scripts/check_sqlite.py
+          python scripts/test_desktop_assets.py
+      - name: tests (default features)
+        run: cargo test --locked --target "$TARGET"
+      - name: tests (headless)
+        run: cargo test --locked --target "$TARGET" --no-default-features
+      - name: tests (desktop, REST, adapters and native IPC)
+        run: cargo test --locked --target "$TARGET" --all-features
+      - name: Linux desktop entry
+        if: runner.os == 'Linux'
+        run: desktop-file-validate packaging/linux/com.devsolux.huda.desktop
+      - name: A check left the tree as it was
+        run: git diff --exit-code
 
   build:
     name: build (${{ matrix.target }})
@@ -160,11 +209,11 @@ jobs:
 
   sign:
     name: sign
-    # Only after CI and all four builds pass, for a dry run too, so the signing path is tried
+    # Only after the checks and all four builds pass, for a dry run too, so the signing path is tried
     # before a tag exists. Keyless: the job's GitHub OIDC token is exchanged for a short-lived
     # Fulcio certificate bound to this workflow, ref and commit, and every signature is recorded
     # in the public Rekor transparency log. No signing key or secret exists.
-    needs: [preflight, ci, build]
+    needs: [preflight, checks, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -234,7 +283,7 @@ jobs:
   publish:
     name: publish
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [preflight, ci, build, sign]
+    needs: [preflight, checks, build, sign]
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 20

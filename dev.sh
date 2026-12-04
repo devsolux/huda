@@ -70,9 +70,9 @@ if [ "$COMMAND" = doctor ]; then
   rustc --version; cargo --version; python3 --version
   printf 'Native arm64 prerequisites found. Lockfile: '
   if [ -f Cargo.lock ]; then echo present; else echo 'missing (run ./dev.sh lock explicitly)'; fi
-  # Not needed to build; `make github-push` and `make github-workflow` need them.
-  for tool in gh gitleaks; do
-    command -v "$tool" >/dev/null 2>&1 || echo "Note: $tool is missing; make github-push needs it."
+  # Not needed to build; the git hooks, `make security` and `make github-push` need them.
+  for tool in gh gitleaks pre-commit trivy actionlint zizmor cargo-audit; do
+    command -v "$tool" >/dev/null 2>&1 || echo "Note: $tool is missing; make security, make hooks or make github-push needs it."
   done
   branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo 'detached HEAD')"
   [ "$branch" = main ] || echo "Note: on '$branch'; main is the only branch (AGENTS.md)."

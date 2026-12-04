@@ -91,20 +91,25 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertIn(b"ic10", types)  # 1024px/512@2x
 
     def test_workflows_have_four_native_targets_and_sha_actions(self):
+        # The release is the only workflow. CI, secret scanning and dependency audits run on the
+        # developer's machine (make ci, make security, .pre-commit-config.yaml), never on GitHub.
         workflows = ROOT / ".github/workflows"
-        self.assertEqual(sorted(p.name for p in workflows.iterdir()), ["ci.yml", "release.yml"])
-        ci = (workflows / "ci.yml").read_text()
+        self.assertEqual(sorted(p.name for p in workflows.iterdir()), ["release.yml"])
+        self.assertFalse((ROOT / ".github/dependabot.yml").exists())
+        self.assertFalse((ROOT / ".github/dependabot.yaml").exists())
         release = (workflows / "release.yml").read_text()
         setup = (ROOT / ".github/actions/setup/action.yml").read_text()
-        for source in (ci, release):
-            self.assertEqual(set(re.findall(r"- target: ([\w-]+)", source)), set(package.TARGETS))
-            self.assertIn("\npermissions:\n  contents: read\n", source)
-            self.assertIn("workflow_dispatch", source)
-            self.assertIn("--locked", source)
-        for source in (ci, release, setup):
+        self.assertEqual(set(re.findall(r"- target: ([\w-]+)", release)), set(package.TARGETS))
+        self.assertIn("\npermissions:\n  contents: read\n", release)
+        self.assertIn("\nconcurrency:\n", release)
+        self.assertIn("--locked", release)
+        # Only a tag v* or a start by hand: no branch push, pull request or schedule.
+        triggers = release.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(triggers, '  push:\n    tags: ["v*"]\n  workflow_dispatch:')
+        for source in (release, setup):
             for line in re.findall(r"uses: (\S+)", source):
                 if line.startswith("./"):
-                    continue  # this repository's own setup action and CI workflow
+                    continue  # this repository's own setup action
                 action, _, revision = line.partition("@")
                 # GitHub's own actions plus the Sigstore installer; nothing else
                 # (ALLOWED_ACTIONS in the Makefile is the same list for the repository setting).
@@ -112,25 +117,37 @@ class DesktopSourceTests(unittest.TestCase):
                 self.assertRegex(revision, r"^[0-9a-f]{40}$")
             self.assertNotIn("secrets", source)
             self.assertNotIn("pull_request", source)
+            self.assertNotIn("schedule:", source)
+            self.assertNotIn("workflow_call", source)
             self.assertNotIn("continue-on-error", source)
-        # Nothing starts on a push to a branch or on a schedule; CI never gets more than read.
-        self.assertNotIn("push:", ci)
-        self.assertNotIn("id-token", ci)
-        self.assertNotIn("contents: write", ci)
-        self.assertIn("push:\n    tags: [\"v*\"]", release)
         self.assertEqual(release.count("download-artifact@"), release.count("digest-mismatch: error"))
 
         def job(name: str) -> str:
             return re.split(r"\n  [\w-]+:\n", release.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
 
-        # The release runs the whole CI on the same commit before anything is signed.
-        self.assertIn("uses: ./.github/workflows/ci.yml", job("ci"))
+        # The release runs the checks of `make ci` on each native target, on the same commit,
+        # before anything is signed, with nothing more than read access.
+        checks = job("checks")
+        for step in (
+            "scripts/check_native_host.py",
+            "cargo fetch --locked",
+            "cargo fmt --all -- --check",
+            "cargo clippy --locked",
+            "scripts/check_sqlite.py",
+            "scripts/test_desktop_assets.py",
+            "--no-default-features",
+            "--all-features",
+            "desktop-file-validate",
+            "git diff --exit-code",
+        ):
+            self.assertIn(step, checks)
+        self.assertNotIn("permissions", checks)
         # Only the keyless signing job may mint an OIDC identity token, after every gate and
         # without checking out code, and it verifies each signature against this workflow.
         self.assertEqual(release.count("id-token: write"), 1)
         sign = job("sign")
         self.assertIn("id-token: write", sign)
-        self.assertIn("needs: [preflight, ci, build]", sign)
+        self.assertIn("needs: [preflight, checks, build]", sign)
         self.assertNotIn("actions/checkout", sign)
         self.assertNotIn("./.github/actions", sign)
         self.assertNotIn("contents: write", sign)
@@ -145,7 +162,7 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertEqual(release.split("\n  publish:\n", 1)[1], publish)
         self.assertIn("contents: write", publish)
         self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')", publish)
-        self.assertIn("needs: [preflight, ci, build, sign]", publish)
+        self.assertIn("needs: [preflight, checks, build, sign]", publish)
         self.assertIn("environment: release", publish)
         self.assertIn(".sigstore.json", publish)
         self.assertNotIn("actions/checkout", publish)

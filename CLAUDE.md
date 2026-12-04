@@ -12,4 +12,5 @@ Follow [AGENTS.md](AGENTS.md); it holds the repository engineering rules.
 - Never force-push, rebase, amend or reset published commits, and never delete branches, tags,
   releases or release assets without explicit consent.
 - Keep unrelated uncommitted changes out of commits and never discard them.
-- Dispatch workflows only on `main` (`make github-workflow`, or `gh workflow run ci.yml --ref main`).
+- Run CI locally (`make ci`, `make security`); GitHub Actions runs only the release workflow.
+  Dispatch it only on `main` (`make github-workflow`, or `gh workflow run release.yml --ref main`).

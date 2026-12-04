@@ -1,0 +1,6 @@
+# zizmor configuration (make lint-workflows).
+rules:
+  # zizmor asks for the `$/` self-repository syntax for this repository's own setup action, but
+  # actionlint 1.7.12 rejects it ("ref is missing"), so the action keeps `./.github/actions/setup`.
+  self-repository:
+    disable: true

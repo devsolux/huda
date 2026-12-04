@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/devsolux/huda/actions/workflows/ci.yml"><img src="https://github.com/devsolux/huda/actions/workflows/ci.yml/badge.svg" alt="CI workflow"></a>
+  <a href="https://github.com/devsolux/huda/actions/workflows/release.yml"><img src="https://github.com/devsolux/huda/actions/workflows/release.yml/badge.svg" alt="Release workflow"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
   <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.0-orange.svg" alt="Rust 1.100.0"></a>
   <a href="https://github.com/devsolux/huda/releases"><img src="https://img.shields.io/github/v/release/devsolux/huda" alt="Latest release"></a>
@@ -79,8 +79,8 @@ external services unless you explicitly configure and authorize it.
 Huda is a **source candidate**, not a security-qualified release. Use a disposable profile while
 evaluating it.
 
-- The [CI workflow](.github/workflows/ci.yml) lints and tests all four supported targets, and
-  the [release workflow](.github/workflows/release.yml) builds and packages them.
+- The [release workflow](.github/workflows/release.yml) lints, tests, builds and packages all
+  four supported targets. Between releases, `make ci` checks the developer's own target.
 - Native installation, login registration, tray, secret-store and upgrade testing is incomplete.
   So far, only an isolated desktop launch smoke test on Apple Silicon has been run.
 - The Windows named-pipe access controls are implemented but not yet natively qualified.
@@ -317,13 +317,13 @@ rustup toolchain install 1.100.0 --profile minimal --component rustfmt --compone
 ```
 
 Packages are written to `dist/aarch64-apple-darwin/`, and existing packages are never
-overwritten. `check` and `test` run `make lint` and `make test`, the list CI runs, with the
-pinned toolchain.
+overwritten. `check` and `test` run `make lint` and `make test`, the checks the release runs on
+every target, with the pinned toolchain.
 
 ### Other targets
 
 ```bash
-make check   # workflows, fmt, Clippy, source checks, and the tests in three feature sets
+make ci      # the lock, a native toolchain, workflows, fmt, Clippy, source checks, the tests
 cargo build --locked --release --target x86_64-unknown-linux-gnu --features desktop,rest --bins
 python3 scripts/package_desktop.py --target x86_64-unknown-linux-gnu
 ```
@@ -336,30 +336,47 @@ The platform prerequisites are covered in [build and packaging](docs/desktop-bui
 
 ### Continuous integration
 
-Nothing runs on pushes to `main` or on pull requests, so `make check` on your machine is the
-gate for a commit.
+CI runs on your machine. GitHub Actions runs only the release workflow, and nothing starts on a
+push to a branch, a pull request or a schedule.
 
-[`ci.yml`](.github/workflows/ci.yml) starts by hand (`make github-workflow`). On each of the
-four targets it checks the committed `Cargo.lock`, formatting, Clippy, the source checks and
-the tests in three feature sets. It also checks that workflows use no stored secret and pin
-every action, and scans the history with gitleaks.
+| Command | What it runs |
+|---|---|
+| `make ci` | The committed `Cargo.lock`, a native toolchain, `make check` (workflows, formatting, Clippy, the source checks and the tests in three feature sets), no tracked secret file, and a worktree the checks left unchanged |
+| `make security` | gitleaks over the whole history, `make audit`, and actionlint and zizmor on the workflow |
+| `make audit` | Known vulnerabilities in `Cargo.lock`, from `cargo audit` (RustSec) and `trivy fs` |
+| `make hooks` | Installs the git hooks of [`.pre-commit-config.yaml`](.pre-commit-config.yaml), once per clone |
+
+The hooks gate every commit and push:
+
+- **pre-commit**: no secret file staged, gitleaks on the staged changes, `cargo fmt --check`,
+  the source checks, and for a workflow change `make check-workflows`, actionlint and zizmor.
+- **pre-push**: `make ci` for the pushed commit and `make security`. A tree that `make ci`
+  already passed on, as after `make github-push`, is not tested a second time.
+
+The tools are `brew install pre-commit gitleaks trivy actionlint zizmor act` and
+`cargo install cargo-audit --locked`. `make audit-schedule` runs `make audit` every day with
+launchd and posts a notification when it fails; `make audit-unschedule` removes it. `make act`
+runs the release workflow's preflight job in Docker as `linux/amd64`; with Docker Desktop on
+macOS its last step, the artifact upload, cannot reach act's artifact server and fails.
 
 [`release.yml`](.github/workflows/release.yml) starts when a tag `v` followed by the
 `Cargo.toml` version is pushed on `main`. Each run:
 
 1. Refuses a tag that is not on `main`, does not match the version, or has no section in
    `CHANGELOG.md`.
-2. Runs all of CI, and builds and packages all four targets.
+2. Runs the checks of `make ci` on all four targets, each on its own native runner, and builds
+   and packages them.
 3. Signs every package and the combined `SHA256SUMS` keylessly with Sigstore cosign, then
    verifies each signature.
 4. Publishes a GitHub release with the packages, checksums, signature bundles and the
    changelog section as notes, after approval in the `release` environment. It never deletes
    or replaces a release or an asset.
 
-Started by hand (`make github-workflow WORKFLOW=release.yml`) it is a dry run: steps 1 to 3,
-with the packages kept as workflow artifacts and nothing published.
+Started by hand (`make github-workflow`) it is a dry run: steps 1 to 3, with the packages kept
+as workflow artifacts and nothing published. It uses Actions minutes, so start it before a
+release, not for each change.
 
-`make github-allow-action` sets the repository to allow only the actions these workflows use
+`make github-allow-action` sets the repository to allow only the actions the workflow uses
 and to give jobs a read-only token. Actions are pinned to release commits and updated manually. See
 [dependency versions](docs/dependency-versions.md) for the pinned versions.
 

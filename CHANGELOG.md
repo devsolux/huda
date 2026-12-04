@@ -4,15 +4,22 @@
 
 ### Changed
 
-- The `desktop.yml` workflow is replaced by `ci.yml` (lint and test on the four targets, started
-  by hand) and `release.yml`. A release is now made by pushing a tag `v<version>` on `main`: the
-  workflow runs CI, builds, packages and signs, and publishes the GitHub release with this
-  file's section as notes. Started by hand it is a dry run that publishes nothing. Sigstore
-  identities of later releases name `release.yml`.
-- `make check` is the list of checks for a commit and the one CI runs; `./dev.sh check` and
-  `./dev.sh test` call it with the pinned toolchain. `make github-push` runs it before it
-  commits, needs a `<type>: <what changed>` message and scans staged changes with gitleaks.
-  `make github-workflow` starts CI and `make github-allow-action` sets the repository's Actions
+- The `desktop.yml` workflow is replaced by `release.yml`, the only workflow. A release is now
+  made by pushing a tag `v<version>` on `main`: the workflow lints and tests the four targets,
+  builds, packages and signs them, and publishes the GitHub release with this file's section as
+  notes. Started by hand it is a dry run that publishes nothing. Sigstore identities of later
+  releases name `release.yml`.
+- CI runs locally, so nothing on GitHub starts on a branch push, a pull request or a schedule.
+  `make ci` runs `make check` (the checks the release runs on each target) together with the
+  lock, native-toolchain, secret-file and unchanged-worktree checks. `make security` runs
+  gitleaks over the history, `make audit` (`cargo audit` and trivy) and actionlint and zizmor.
+  `make hooks` installs pre-commit hooks that check formatting, the source and gitleaks on each
+  commit, and `make ci` and `make security` before each push. `make audit-schedule` runs
+  `make audit` daily with launchd.
+- `./dev.sh check` and `./dev.sh test` run `make lint` and `make test` with the pinned toolchain.
+  `make github-push` runs `make ci` and `make security` before it commits, needs a
+  `<type>: <what changed>` message and scans staged changes with gitleaks. `make github-workflow`
+  starts a release dry run and `make github-allow-action` sets the repository's Actions
   permissions.
 
 ### Security

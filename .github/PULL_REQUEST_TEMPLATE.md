@@ -4,9 +4,12 @@
 
 ## Verification
 
-CI runs only on manual dispatch and before a `v*` release, so run the checks locally
-(`make check`; maintainers can dispatch CI on `main`) and paste the real results.
+GitHub Actions runs only for a `v*` release and its dry run, so run the checks locally
+(`make ci` and `make security`, which the pre-push hook of `make hooks` runs) and paste the real
+results.
 
+- [ ] `make ci` (or the parts below)
+- [ ] `make security`: gitleaks, `cargo audit`, trivy, actionlint and zizmor
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --locked --all-targets --all-features -- -D warnings`
 - [ ] `cargo test --locked`, `--no-default-features` and `--all-features`

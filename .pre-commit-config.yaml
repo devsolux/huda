@@ -1,0 +1,64 @@
+# The git hooks that gate a commit and a push (README, Continuous integration). They replace
+# CI on GitHub, which runs only the release workflow. Install once per clone with `make hooks`.
+#
+# Every hook is local and runs a tool already on this machine; pre-commit downloads nothing.
+# pre-commit:  no secret file, gitleaks on the staged changes, rustfmt, the source checks and,
+#              for a workflow change, the workflow checks. Seconds.
+# pre-push:    `make ci-push` (`make ci` for the pushed commit, minutes) and `make security`.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+minimum_pre_commit_version: "3.2.0"
+
+repos:
+  - repo: local
+    hooks:
+      - id: secret-files
+        name: no file that holds a secret by its name
+        entry: make --no-print-directory check-secret-files
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: gitleaks
+        name: gitleaks (staged changes)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner --verbose
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: rustfmt
+        name: cargo fmt --check
+        entry: cargo fmt --all -- --check
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      - id: source-checks
+        name: source, SQLite and desktop asset checks
+        entry: bash -c 'PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_sqlite.py && PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_desktop_assets.py'
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: workflows
+        name: workflows (no secret, pinned actions, actionlint, zizmor)
+        entry: make --no-print-directory check-workflows lint-workflows
+        language: system
+        files: ^\.github/
+        pass_filenames: false
+
+      - id: ci
+        name: make ci (lock, lint, the tests in three feature sets)
+        entry: make --no-print-directory ci-push
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
+
+      - id: security
+        name: make security (gitleaks history, cargo audit, trivy, actionlint, zizmor)
+        entry: make --no-print-directory security
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
