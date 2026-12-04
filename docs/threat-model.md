@@ -63,7 +63,8 @@ receives `id-token: write`; it runs after every gate, checks out no code, signs 
 listed in verified checksums and verifies each Sigstore bundle against this workflow's
 identity. A Sigstore bundle proves workflow/ref/commit provenance, not package safety. Only
 the final publish job receives `contents: write`; it runs after signing, only for a tag
-`v<version>` pushed on `main` and behind the `release` environment, checks out no code, and
+`v<version>` pushed on `main` and behind the `release` environment (tags `v*` only, a person
+approves each release: `make github-release-env`), checks out no code, and
 publishes already-built packages and bundles without deleting or replacing a release. The
 read-only job token authenticates only the Inno Setup release-metadata lookup and is removed
 from the environment before that installer runs. Inno Setup is downloaded only

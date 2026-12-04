@@ -384,7 +384,9 @@ release, not for each change.
 
 `make github-allow-action` sets the repository to allow only the actions the workflow uses
 and to give jobs a read-only token. `make github-signing-env` creates the `signing`
-environment, which only `main` and tags `v*` may use, for the signing credentials. Actions are
+environment, which only `main` and tags `v*` may use, for the signing credentials.
+`make github-release-env` creates the `release` environment, which only tags `v*` may use and
+where you (or `RELEASE_REVIEWER`) approve each release before it is published. Actions are
 pinned to release commits and updated manually. See
 [dependency versions](docs/dependency-versions.md) for the pinned versions.
 

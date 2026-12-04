@@ -69,7 +69,7 @@ SECRET_FILES := '.env' '.env.*' '*.pem' '*.key' '*.p8' '*.p12' '*.pfx' '*.keysto
 	lint-workflows hooks ci-push act audit-schedule audit-unschedule git-check github-check \
 	github-auth git-init git-main require-repo require-main require-origin github-initial-commit \
 	github-repo-create github-remote-ssh github-verify github-pull github-push github-bootstrap \
-	github-allow-action github-signing-env github-workflow
+	github-allow-action github-signing-env github-release-env github-workflow
 
 help: ## Show the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -439,6 +439,32 @@ github-signing-env: github-check ## Repo settings: the `signing` environment, de
 	echo "Environment signing on $(GITHUB_FULL): deployable only from main and tags v*."; \
 	echo "Its secrets: $(strip $(SIGNING_SECRETS))"; \
 	echo "Set one with: gh secret set <NAME> --env signing --repo $(GITHUB_FULL)"
+
+# The `release` environment guards the publish job of release.yml: only tags `v*` may deploy to
+# it, and RELEASE_REVIEWER (by default the account gh is signed in with) must approve each
+# release. Self-review stays allowed, because whoever pushes the tag is usually the only
+# reviewer. Without this, the first tagged run creates the environment with no rule at all and
+# publishes unapproved. Keeps existing reviewers and the wait timer; adds the missing ones.
+RELEASE_REVIEWER ?=
+
+github-release-env: github-check ## Repo settings: the `release` environment, tags v* only, a person approves each release
+	@$(STRICT); \
+	command -v jq >/dev/null 2>&1 || { echo "error: jq is required: https://jqlang.org"; exit 1; }; \
+	REVIEWER='$(RELEASE_REVIEWER)'; \
+	if [ -z "$$REVIEWER" ]; then REVIEWER=$$(gh api user --jq .login); fi; \
+	REVIEWER_ID=$$(gh api "users/$$REVIEWER" --jq .id); \
+	CURRENT=$$(gh api "repos/$(GITHUB_FULL)/environments" --jq '.environments[] | select(.name == "release")'); \
+	[ -n "$$CURRENT" ] || CURRENT='{}'; \
+	jq -n --argjson c "$$CURRENT" --argjson id "$$REVIEWER_ID" \
+		'{wait_timer: ([$$c.protection_rules[]? | select(.type == "wait_timer") | .wait_timer][0] // 0), prevent_self_review: false, reviewers: ([$$c.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[] | {type, id: .reviewer.id}] + [{type: "User", id: $$id}] | unique), deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' \
+		| gh api -X PUT "repos/$(GITHUB_FULL)/environments/release" --input - >/dev/null; \
+	EXISTING=$$(gh api "repos/$(GITHUB_FULL)/environments/release/deployment-branch-policies" \
+		--jq '.branch_policies[] | .type + ":" + .name'); \
+	if ! grep -qxF 'tag:v*' <<<"$$EXISTING"; then \
+		gh api -X POST "repos/$(GITHUB_FULL)/environments/release/deployment-branch-policies" \
+			-f type=tag -f 'name=v*' >/dev/null; \
+	fi; \
+	echo "Environment release on $(GITHUB_FULL): only tags v* deploy to it, and $$REVIEWER approves each release."
 
 # The release workflow started by hand is a dry run: it checks, builds, packages and signs the
 # four targets and publishes nothing (only a pushed tag v<version> publishes). It uses GitHub

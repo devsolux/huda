@@ -25,6 +25,9 @@
   its two smoke-tested binaries (`package_desktop.py --collect-binaries`, then `--binaries`), so
   no dependency's build script runs where signing credentials are. `make check-workflows`
   allows a workflow no stored secret but those credentials, each by name.
+- `make github-release-env` creates the `release` environment of the publish job: only tags
+  `v*` may use it, and a named reviewer approves each release. Before, nothing created it, so
+  the first tagged run would have created it without a rule and published unapproved.
 - CI runs locally, so nothing on GitHub starts on a branch push, a pull request or a schedule.
   `make ci` runs `make check` (the checks the release runs on each target) together with the
   lock, native-toolchain, secret-file and unchanged-worktree checks. `make security` runs

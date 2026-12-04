@@ -20,9 +20,9 @@
 # Makefile lists (SIGNING_SECRETS, `make check-workflows`). They run on a runner where no
 # third-party build script has run.
 #
-# The `release` environment guards the publish job: give it required reviewers and limit it to
-# tags `v*`, so a person approves every release. Limit the `signing` environment to `main` and
-# tags `v*` (`make github-signing-env`). Actions are pinned to a commit.
+# The `release` environment guards the publish job: only tags `v*` may use it and a person
+# approves every release (`make github-release-env`). Only `main` and tags `v*` may use the
+# `signing` environment (`make github-signing-env`). Actions are pinned to a commit.
 name: Release
 
 on:
