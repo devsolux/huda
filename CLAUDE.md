@@ -1,6 +1,8 @@
 # Claude Code instructions
 
-Follow [AGENTS.md](AGENTS.md); it holds the repository engineering rules.
+Follow [AGENTS.md](AGENTS.md); it holds the repository engineering rules. Before you change a
+manifest, lockfile, toolchain or dependency, read
+[the dependency and runtime standards](.agents/skills/dependency-and-runtime-standards/SKILL.md).
 
 ## Git workflow: `main` only, one commit per logical change
 

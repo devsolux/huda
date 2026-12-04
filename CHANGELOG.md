@@ -31,6 +31,8 @@
 - Packaging and the smoke test find the binaries through `cargo metadata`, so
   `CARGO_TARGET_DIR` and `build.target-dir` work.
 - `make act` removes its container after a failed run.
+- `.agents/skills/dependency-and-runtime-standards` records the toolchain, version and upgrade
+  rules, and `AGENTS.md` points to it.
 - Login launch: auto-launch 0.6.1 escapes and quotes the executable path itself, so Huda passes
   it unquoted. On macOS, Huda.app can now be registered from a folder whose path contains `&`,
   `<`, `>`, `"` or `'`. The Windows Run value is unchanged.
