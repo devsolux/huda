@@ -9,9 +9,9 @@
 //! axum's `.route("/u", get(a).post(b))` is ONE call carrying one edge per
 //! (method, handler) pair. Express/Go/Python stay single-edge per call.
 
-use super::super::{node_text, NamedChildAt};
-use super::helpers::extract_string_from_subtree;
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
+use super::helpers::extract_string_from_subtree;
 use crate::acquisition::code::semantics::REL_ROUTES_TO;
 
 pub(super) fn extract_route_pattern(
@@ -118,19 +118,19 @@ fn collect_axum_method_handlers(
         "identifier" | "scoped_identifier" => {
             let name = node_text(&function, source);
             let last = name.rsplit("::").next().unwrap_or(name);
-            if AXUM_METHOD_FNS.contains(&last) {
-                if let Some(handler) = axum_handler_name(expr, source) {
-                    pairs.push((axum_method_label(last), handler));
-                }
+            if AXUM_METHOD_FNS.contains(&last)
+                && let Some(handler) = axum_handler_name(expr, source)
+            {
+                pairs.push((axum_method_label(last), handler));
             }
         }
         "field_expression" => {
             if let Some(field) = function.child_by_field_name("field") {
                 let fname = node_text(&field, source);
-                if AXUM_METHOD_FNS.contains(&fname) {
-                    if let Some(handler) = axum_handler_name(expr, source) {
-                        pairs.push((axum_method_label(fname), handler));
-                    }
+                if AXUM_METHOD_FNS.contains(&fname)
+                    && let Some(handler) = axum_handler_name(expr, source)
+                {
+                    pairs.push((axum_method_label(fname), handler));
                 }
             }
             if let Some(value) = function.child_by_field_name("value") {
@@ -181,22 +181,19 @@ fn compose_axum_nest_prefix(node: &tree_sitter::Node, source: &str) -> String {
                 .and_then(|f| f.child_by_field_name("field"))
                 .map(|f| node_text(&f, source) == "nest")
                 .unwrap_or(false);
-            if is_nest {
-                if let Some(args) = p.child_by_field_name("arguments") {
-                    let node_in_args = args.start_byte() <= node.start_byte()
-                        && node.end_byte() <= args.end_byte();
-                    if node_in_args {
-                        if let Some(prefix_arg) = args.named_child(0) {
-                            if prefix_arg.kind() == "string_literal" {
-                                prefixes.push(
-                                    node_text(&prefix_arg, source)
-                                        .trim_matches('"')
-                                        .trim_end_matches('/')
-                                        .to_string(),
-                                );
-                            }
-                        }
-                    }
+            if is_nest && let Some(args) = p.child_by_field_name("arguments") {
+                let node_in_args =
+                    args.start_byte() <= node.start_byte() && node.end_byte() <= args.end_byte();
+                if node_in_args
+                    && let Some(prefix_arg) = args.named_child(0)
+                    && prefix_arg.kind() == "string_literal"
+                {
+                    prefixes.push(
+                        node_text(&prefix_arg, source)
+                            .trim_matches('"')
+                            .trim_end_matches('/')
+                            .to_string(),
+                    );
                 }
             }
         }

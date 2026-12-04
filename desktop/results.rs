@@ -4,7 +4,7 @@
 use crate::graph::{self, Graph};
 use crate::theme;
 use crate::widgets::{self, Tone};
-use eframe::egui::{self, vec2, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, vec2};
 use huda::error::Error;
 use serde_json::Value;
 
@@ -597,7 +597,7 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use huda::relation::{query::EntityView, RelationView};
+    use huda::relation::{RelationView, query::EntityView};
     use serde_json::json;
 
     /// The real serialized view, so this reads the shape the Core actually sends.

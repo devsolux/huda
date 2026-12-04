@@ -2,9 +2,9 @@
 
 ## Prerequisites and reproducibility
 
-Rust 1.100.0, a native C/C++ compiler, Python >=3.11, and one reviewed real Cargo.lock are required. SQLite is bundled. The desktop is egui/eframe 0.37.0 with glow and the clipboard, tray-icon 0.26.1 and auto-launch 0.6.0. The core/headless feature path does not require either desktop integration. Builds never download a model or register login startup.
+Rust 1.100.1, a native C/C++ compiler, Python 3.13 or later, and one reviewed real Cargo.lock are required. SQLite is bundled. The desktop is egui/eframe 0.38.0 with glow and the clipboard, tray-icon 0.28.0 and auto-launch 0.6.1. The core/headless feature path does not require either desktop integration. Builds never download a model or register login startup.
 
-The repository carries the `Cargo.lock` resolved by Cargo 1.99.0 on 2026-10-09 and re-resolved for the 2026-10-12 dependency upgrade; CI uses it with `--locked` and only resolves a candidate when no lock is committed. Review `cargo tree --locked`, license obligations and advisories before release (`cargo audit` found none on 2026-10-13). Native CI carries the same lock artifact to all four targets, compares its SHA-256 and refuses to replace a conflicting committed lock. No CI job independently updates dependencies.
+The repository carries the `Cargo.lock` resolved from scratch by Cargo 1.100.1 for the 2026-12-04 dependency upgrade; CI uses it with `--locked` and only resolves a candidate when no lock is committed. Review `cargo tree --locked`, license obligations and advisories before release (`cargo audit` found none on 2026-10-13). Native CI carries the same lock artifact to all four targets, compares its SHA-256 and refuses to replace a conflicting committed lock. No CI job independently updates dependencies.
 
 The tree is rustfmt-formatted with the pinned toolchain and `cargo fmt --all -- --check` passes; keep it that way before committing. Clippy is strict (`-D warnings`) and passes for all targets and features on macOS; no tests are weakened to claim success. Workflow formatting is independent of matrix compilation solely to obtain more diagnostics; a red format job remains a failed workflow run and blocks release qualification. Release runs also fail unless the tag equals `v` plus the `Cargo.toml` version, and uploaded artifact names use that version.
 

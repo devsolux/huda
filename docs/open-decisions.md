@@ -43,7 +43,7 @@ waits for a maintainer decision. Nothing here is a qualified result.
 
 ## 3. Login entry for a moved application
 
-- **Evidence:** auto-launch 0.6.0's `is_enabled` only checks that the LaunchAgent plist, the
+- **Evidence:** auto-launch 0.6.1's `is_enabled` only checks that the LaunchAgent plist, the
   XDG autostart file or the Run value exists (`desktop/startup.rs`). After `Huda.app` is moved
   or reinstalled elsewhere, the desktop still reports "Login launch is registered", although
   the entry points at a missing executable. Turning the option off and on again repairs it.

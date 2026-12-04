@@ -47,7 +47,7 @@
 //! tail (last named child) of its STI parent. A segment that is ever a `scope`
 //! (`named_child(0)`) child is rejected.
 
-use super::super::{node_text, NamedChildAt};
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
 use crate::acquisition::code::semantics::{JAVA_TYPE_REFERENCE_NOISE, REL_REFERENCES};
 

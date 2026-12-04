@@ -1,6 +1,6 @@
 //! Three-valued, bounded domain conditions. Never used to manufacture caller permissions.
-use super::model::{identifier, stable_id, Literal};
-use crate::error::{require, Result};
+use super::model::{Literal, identifier, stable_id};
+use crate::error::{Result, require};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -163,11 +163,7 @@ impl Condition {
                         _ => {}
                     }
                 }
-                if unknown {
-                    Unknown
-                } else {
-                    True
-                }
+                if unknown { Unknown } else { True }
             }
             Self::Any { args } => {
                 let mut unknown = false;
@@ -178,11 +174,7 @@ impl Condition {
                         _ => {}
                     }
                 }
-                if unknown {
-                    Unknown
-                } else {
-                    False
-                }
+                if unknown { Unknown } else { False }
             }
             Self::Exists { key } => match facts.get(key) {
                 Some(Fact::Present(_)) => True,
@@ -205,11 +197,7 @@ impl Condition {
                 Some(Fact::Present(actual))
                     if values.iter().any(|v| v.type_name() == actual.type_name()) =>
                 {
-                    if values.contains(actual) {
-                        True
-                    } else {
-                        False
-                    }
+                    if values.contains(actual) { True } else { False }
                 }
                 _ => Unknown,
             },
@@ -232,11 +220,7 @@ impl Condition {
                     Self::Lt { .. } => ordering.is_lt(),
                     _ => !ordering.is_gt(),
                 };
-                if ok {
-                    True
-                } else {
-                    False
-                }
+                if ok { True } else { False }
             }
         }
     }

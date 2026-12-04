@@ -35,7 +35,7 @@ repos:
 
       - id: source-checks
         name: source, SQLite and desktop asset checks
-        entry: bash -c 'PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_sqlite.py && PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_desktop_assets.py'
+        entry: make --no-print-directory source-checks
         language: system
         pass_filenames: false
         always_run: true

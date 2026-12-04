@@ -5,8 +5,8 @@ These checks do NOT compile Rust, invoke the application's writer/ACL implementa
 qualify native IPC, or establish end-to-end release acceptance. Rust tests are separate.
 Only temporary databases created by this script are mutated.
 """
-from __future__ import annotations
 
+from contextlib import closing
 import json
 from pathlib import Path
 import re
@@ -179,7 +179,8 @@ class AuthoritySQL(unittest.TestCase):
     def test_sqlite_backup_and_strict_read_only_open(self) -> None:
         self.assertion("manual")
         backup = Path(self.scratch.name) / "backup.db"
-        with sqlite3.connect(backup) as target:
+        # A connection's own `with` commits but does not close it; closing() does.
+        with closing(sqlite3.connect(backup)) as target:
             self.db.backup(target)
         reader = sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)
         try:

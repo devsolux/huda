@@ -2,7 +2,7 @@
 //! where a hash of its key puts it, or beside a neighbour already placed, never where a random
 //! draw puts it. So a graph opened twice looks the same, and a graph that grows keeps what a
 //! person has already seen where it was. A node someone drags stays where it was put.
-use eframe::egui::{vec2, Pos2, Rect, Vec2};
+use eframe::egui::{Pos2, Rect, Vec2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
@@ -328,11 +328,7 @@ fn settling(changed: &[bool], adjacent: &[Vec<usize>]) -> Vec<f32> {
     (0..changed.len())
         .map(|i| {
             let near = changed[i] || adjacent[i].iter().any(|&j| changed[j]);
-            if near {
-                1.0
-            } else {
-                0.0
-            }
+            if near { 1.0 } else { 0.0 }
         })
         .collect()
 }
@@ -347,11 +343,9 @@ mod tests {
 
     /// A ring of 12, a hub with 8 spokes, and two loose nodes.
     fn graph() -> (Vec<String>, Vec<Vec2>, Vec<(usize, usize)>) {
-        let keys: Vec<String> = (0..22).map(|i| format!("node:{i}")).collect();
-        let half = (0..22)
-            .map(|i| vec2(30.0 + (i % 4) as f32 * 12.0, 14.0))
-            .collect();
-        let mut links: Vec<(usize, usize)> = (0..12).map(|i| (i, (i + 1) % 12)).collect();
+        let keys = Vec::from_fn(22, |i| format!("node:{i}"));
+        let half = Vec::from_fn(22, |i| vec2(30.0 + (i % 4) as f32 * 12.0, 14.0));
+        let mut links = Vec::from_fn(12, |i| (i, (i + 1) % 12));
         links.extend((13..20).map(|i| (12, i)));
         (keys, half, links)
     }
@@ -364,9 +358,9 @@ mod tests {
     }
     fn overlaps(layout: &Layout) -> usize {
         let n = layout.pos.len();
-        let boxes: Vec<Rect> = (0..n)
-            .map(|i| Rect::from_center_size(layout.pos[i], layout.half[i] * 2.0))
-            .collect();
+        let boxes = Vec::from_fn(n, |i| {
+            Rect::from_center_size(layout.pos[i], layout.half[i] * 2.0)
+        });
         (0..n)
             .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
             .filter(|&(i, j)| boxes[i].intersects(boxes[j]))
@@ -382,10 +376,12 @@ mod tests {
     fn a_settled_graph_has_no_overlapping_nodes_and_stays_in_bounds() {
         let layout = settled();
         assert_eq!(overlaps(&layout), 0);
-        assert!(layout
-            .pos
-            .iter()
-            .all(|p| p.x.abs() < 5_000.0 && p.y.abs() < 5_000.0));
+        assert!(
+            layout
+                .pos
+                .iter()
+                .all(|p| p.x.abs() < 5_000.0 && p.y.abs() < 5_000.0)
+        );
         let (_, _, links) = graph();
         for (a, b) in links {
             let shown = layout.gap(a, b, layout.pos[a] - layout.pos[b]);
@@ -441,7 +437,7 @@ mod tests {
     #[test]
     fn a_graph_at_the_node_bound_settles_without_overlaps() {
         // 60 relations of four parties each, sharing some: 300 nodes, as many as are drawn.
-        let keys: Vec<String> = (0..300).map(|i| format!("node:{i}")).collect();
+        let keys = Vec::from_fn(300, |i| format!("node:{i}"));
         let half = vec![vec2(46.0, 16.0); 300];
         let links: Vec<(usize, usize)> = (0..60)
             .flat_map(|r| (1..5).map(move |p| (r, 60 + (r * 4 + p * 7) % 240)))

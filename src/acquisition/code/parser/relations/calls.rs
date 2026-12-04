@@ -24,11 +24,11 @@
 //! (`CallCtx`) — splitting THAT per language would duplicate the walk.
 
 use super::helpers::{self, extract_callee, extract_string_from_subtree};
-use super::{
-    node_text, serialize_callee_qualifier, serialize_field_metadata, serialize_rtype_metadata,
-    NamedChildAt,
-};
 use super::{LangKey, LanguageConfig, ParsedRelation};
+use super::{
+    NamedChildAt, node_text, serialize_callee_qualifier, serialize_field_metadata,
+    serialize_rtype_metadata,
+};
 use crate::acquisition::code::semantics::{REL_CALLS, REL_IMPORTS};
 
 /// Everything a call extractor may read: the node plus the scope context
@@ -203,58 +203,56 @@ fn extract_generic_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
             .child_by_field_name("function")
             .map(|f| node_text(&f, source) == "require")
             .unwrap_or(false)
+        && let Some(args) = node.child_by_field_name("arguments")
+        && let Some(first) = args.named_child(0)
+        && let Some(path) = extract_string_from_subtree(&first, source)
     {
-        if let Some(args) = node.child_by_field_name("arguments") {
-            if let Some(first) = args.named_child(0) {
-                if let Some(path) = extract_string_from_subtree(&first, source) {
-                    // Normalize `node:fs` → `fs`; strip trailing JS extensions.
-                    let normalized = path.strip_prefix("node:").unwrap_or(&path);
-                    let segment = normalized
-                        .trim_end_matches(".js")
-                        .trim_end_matches(".ts")
-                        .trim_end_matches(".mjs")
-                        .trim_end_matches(".cjs")
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(normalized)
-                        .to_string();
-                    if !segment.is_empty() {
-                        // A package (`require('send')`) is no project file: its
-                        // import cannot bind a node of this file (D7).
-                        let package = !path.starts_with('.') && !path.starts_with('/');
-                        results.push(ParsedRelation {
-                            source_name: "<module>".into(),
-                            target_name: segment,
-                            relation: REL_IMPORTS.into(),
-                            metadata: package.then(|| {
-                                serde_json::json!({
-                                    "q": crate::acquisition::code::semantics::CALL_Q_PACKAGE,
-                                    "v": normalized,
-                                })
-                                .to_string()
-                            }),
-                            source_language: String::new(),
-                            source_line: None,
-                        });
-                    }
+        // Normalize `node:fs` → `fs`; strip trailing JS extensions.
+        let normalized = path.trim_prefix("node:");
+        let segment = normalized
+            .trim_end_matches(".js")
+            .trim_end_matches(".ts")
+            .trim_end_matches(".mjs")
+            .trim_end_matches(".cjs")
+            .rsplit('/')
+            .next()
+            .unwrap_or(normalized)
+            .to_string();
+        if !segment.is_empty() {
+            // A package (`require('send')`) is no project file: its
+            // import cannot bind a node of this file (D7).
+            let package = !path.starts_with('.') && !path.starts_with('/');
+            results.push(ParsedRelation {
+                source_name: "<module>".into(),
+                target_name: segment,
+                relation: REL_IMPORTS.into(),
+                metadata: package.then(|| {
+                    serde_json::json!({
+                        "q": crate::acquisition::code::semantics::CALL_Q_PACKAGE,
+                        "v": normalized,
+                    })
+                    .to_string()
+                }),
+                source_language: String::new(),
+                source_line: None,
+            });
+        }
 
-                    // `module.exports = require('./lib/express')` (express's index.js;
-                    // `exports = module.exports = require(…)` too) re-exports that
-                    // file: bind this module to it, as a namespace require does, so
-                    // deps/affected follow the package through its index (D7 / C3).
-                    let reexport = node
-                        .parent()
-                        .filter(|p| p.kind() == "assignment_expression")
-                        .filter(|p| {
-                            p.child_by_field_name("right")
-                                .is_some_and(|r| r.id() == node.id())
-                        })
-                        .and_then(|p| p.child_by_field_name("left"))
-                        .is_some_and(|l| {
-                            matches!(node_text(&l, source), "module.exports" | "exports")
-                        });
-                    if reexport {
-                        results.push(ParsedRelation {
+        // `module.exports = require('./lib/express')` (express's index.js;
+        // `exports = module.exports = require(…)` too) re-exports that
+        // file: bind this module to it, as a namespace require does, so
+        // deps/affected follow the package through its index (D7 / C3).
+        let reexport = node
+            .parent()
+            .filter(|p| p.kind() == "assignment_expression")
+            .filter(|p| {
+                p.child_by_field_name("right")
+                    .is_some_and(|r| r.id() == node.id())
+            })
+            .and_then(|p| p.child_by_field_name("left"))
+            .is_some_and(|l| matches!(node_text(&l, source), "module.exports" | "exports"));
+        if reexport {
+            results.push(ParsedRelation {
                             source_name: "<module>".into(),
                             target_name: "module.exports".into(),
                             relation: REL_IMPORTS.into(),
@@ -262,62 +260,61 @@ fn extract_generic_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
                             source_language: String::new(),
                             source_line: None,
                         });
-                    }
+        }
 
-                    // Destructured require: `const { foo, bar } = require('./x')`.
-                    // Emit a per-name import stamped with the full specifier so
-                    // js_modules resolution binds each name to the required file's
-                    // export (and Phase 2d-bind repoints calls made under the EXPORT
-                    // name) — the CommonJS analog of ES named imports. The last-segment
-                    // module import above is kept for module-level dep tracking.
-                    if let Some(decl) = node.parent().filter(|p| p.kind() == "variable_declarator")
-                    {
-                        if let Some(name_node) = decl.child_by_field_name("name") {
-                            if name_node.kind() == "object_pattern" {
-                                let metadata =
-                                    serde_json::json!({ "js_module": &path }).to_string();
-                                for i in 0..name_node.named_child_count() {
-                                    if let Some(binding) = name_node.named_child_at(i) {
-                                        // Shorthand `{ foo }` → the binding name; renamed
-                                        // `{ foo: f }` (pair_pattern) → the KEY (export name),
-                                        // since that is what the required file exports.
-                                        // The import edge is correct either way, but Phase
-                                        // 2d-bind keys on the export name: a shorthand call
-                                        // (`foo()`, local == export) is repointed; a renamed
-                                        // local call (`f()`) is NOT (known long-tail limit —
-                                        // see feedback_import_aware_call_resolution).
-                                        let imported = match binding.kind() {
-                                            "shorthand_property_identifier_pattern" => {
-                                                Some(node_text(&binding, source).to_string())
-                                            }
-                                            "pair_pattern" => binding
-                                                .child_by_field_name("key")
-                                                .map(|k| node_text(&k, source).to_string()),
-                                            _ => None,
-                                        };
-                                        if let Some(name) = imported {
-                                            if !name.is_empty() {
-                                                results.push(ParsedRelation {
-                                                    source_name: "<module>".into(),
-                                                    target_name: name,
-                                                    relation: REL_IMPORTS.into(),
-                                                    metadata: Some(metadata.clone()),
-                                                    source_language: String::new(),
-                                                    source_line: None,
-                                                });
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if name_node.kind() == "identifier" {
-                                // Namespace require: `const helper = require('./x')`.
-                                // Emit a binding marker (var → specifier) so Phase 2
-                                // resolves `helper.foo()` member calls to the required
-                                // module file. Marker only — the variable itself is not
-                                // a symbol, so Phase 2 must consume it without a name edge.
-                                let var = node_text(&name_node, source).to_string();
-                                if !var.is_empty() {
-                                    results.push(ParsedRelation {
+        // Destructured require: `const { foo, bar } = require('./x')`.
+        // Emit a per-name import stamped with the full specifier so
+        // js_modules resolution binds each name to the required file's
+        // export (and Phase 2d-bind repoints calls made under the EXPORT
+        // name) — the CommonJS analog of ES named imports. The last-segment
+        // module import above is kept for module-level dep tracking.
+        if let Some(decl) = node.parent().filter(|p| p.kind() == "variable_declarator")
+            && let Some(name_node) = decl.child_by_field_name("name")
+        {
+            if name_node.kind() == "object_pattern" {
+                let metadata = serde_json::json!({ "js_module": &path }).to_string();
+                for i in 0..name_node.named_child_count() {
+                    if let Some(binding) = name_node.named_child_at(i) {
+                        // Shorthand `{ foo }` → the binding name; renamed
+                        // `{ foo: f }` (pair_pattern) → the KEY (export name),
+                        // since that is what the required file exports.
+                        // The import edge is correct either way, but Phase
+                        // 2d-bind keys on the export name: a shorthand call
+                        // (`foo()`, local == export) is repointed; a renamed
+                        // local call (`f()`) is NOT (known long-tail limit —
+                        // see feedback_import_aware_call_resolution).
+                        let imported = match binding.kind() {
+                            "shorthand_property_identifier_pattern" => {
+                                Some(node_text(&binding, source).to_string())
+                            }
+                            "pair_pattern" => binding
+                                .child_by_field_name("key")
+                                .map(|k| node_text(&k, source).to_string()),
+                            _ => None,
+                        };
+                        if let Some(name) = imported
+                            && !name.is_empty()
+                        {
+                            results.push(ParsedRelation {
+                                source_name: "<module>".into(),
+                                target_name: name,
+                                relation: REL_IMPORTS.into(),
+                                metadata: Some(metadata.clone()),
+                                source_language: String::new(),
+                                source_line: None,
+                            });
+                        }
+                    }
+                }
+            } else if name_node.kind() == "identifier" {
+                // Namespace require: `const helper = require('./x')`.
+                // Emit a binding marker (var → specifier) so Phase 2
+                // resolves `helper.foo()` member calls to the required
+                // module file. Marker only — the variable itself is not
+                // a symbol, so Phase 2 must consume it without a name edge.
+                let var = node_text(&name_node, source).to_string();
+                if !var.is_empty() {
+                    results.push(ParsedRelation {
                                         source_name: "<module>".into(),
                                         target_name: var,
                                         relation: REL_IMPORTS.into(),
@@ -325,10 +322,6 @@ fn extract_generic_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
                                         source_language: String::new(),
                                         source_line: None,
                                     });
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -359,200 +352,200 @@ fn extract_generic_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
         }
         None => None,
     };
-    if let Some(scope) = call_scope {
-        if let Some((mut callee, mut qualifier)) =
+    if let Some(scope) = call_scope
+        && let Some((mut callee, mut qualifier)) =
             extract_callee(&node, source, ctx.language, ctx.current_rust_impl)
-        {
-            // A BARE Rust callee whose name is a local binding of the
-            // enclosing fn is a closure/fn-pointer call, not a call of the
-            // same-named global fn — Rust's value namespace makes the
-            // local win.
-            //
-            // "Bare" must be decided STRUCTURALLY (the `function` field is
-            // an `identifier`), NOT from `CalleeQualifier::Bare`: that
-            // variant was once `extract_rust_field`'s fallback arm for a
-            // method call whose receiver is not self / a plain identifier /
-            // a call. `ctx.db.conn()` has a `field_expression` receiver and
-            // so reported Bare — gating on the enum dropped 14 real
-            // `Database::conn` edges in this repo alone, every `cmd_*` that
-            // writes `let conn = ctx.db.conn();`, because the method name
-            // matched the local it is assigned to.
-            let bare_call = node
-                .child_by_field_name("function")
-                .is_some_and(|f| f.kind() == "identifier");
-            let shadowed = ctx.language == "rust"
-                && bare_call
-                && super::rust::shadowed_by_enclosing_local(&node, source, &callee);
-            // `self.get_mut()` with `self: Pin<&mut Self>` is `Pin::get_mut`, no
-            // project function (`rust_impls::answered_by_the_self_wrapper`).
-            let shadowed = shadowed
-                || (ctx.language == "rust"
-                    && matches!(qualifier, helpers::CalleeQualifier::SelfRecv(_))
-                    && super::rust_impls::answered_by_the_self_wrapper(node, source, &callee));
-            // `Object.create(null)` runs no project code (D7): with
-            // `exports.create = function () {}` a node, express's seven bound it.
-            let shadowed = shadowed
-                || super::member::js_builtin_global_call(node, source, ctx.language)
-                || super::member::js_node_builtin_call(node, source, ctx.language)
-                || super::member::js_node_builtin_member_call(node, source, ctx.language);
-            // The file's `use` names what the call's leading name stands for
-            // (D#132): `use std::sync::Mutex; Mutex::new()` is std's.
-            let use_root = if ctx.language == "rust" && !shadowed {
-                rust_use_rewrite(node, source, &mut callee, &mut qualifier)
-            } else {
-                None
-            };
-            if !shadowed {
-                // Fill SelfRecv/SelfType payload from current impl context.
-                // The helper emits these with empty payload because it
-                // doesn't know the enclosing impl's type; we know it here.
-                let needs_payload = matches!(&qualifier,
-                    helpers::CalleeQualifier::SelfRecv(t) | helpers::CalleeQualifier::SelfType(t) if t.is_empty()
-                );
-                if needs_payload {
-                    match &mut qualifier {
-                        helpers::CalleeQualifier::SelfRecv(t)
-                        | helpers::CalleeQualifier::SelfType(t) => {
-                            if let Some(impl_type) = ctx.current_rust_impl {
-                                *t = impl_type.to_string();
-                            } else if matches!(qualifier, helpers::CalleeQualifier::SelfRecv(_)) {
-                                // `self.f()` outside an impl (a trait's default
-                                // method) is still a method call: as a bare call it
-                                // could bind only a function not taking `self`.
-                                qualifier = helpers::CalleeQualifier::Member;
-                            } else if let Some(trait_name) = enclosing_rust_trait(node, source) {
-                                // `Self::f()` in a trait's default method names the
-                                // trait: as a bare call it could reach no
-                                // associated function at all.
-                                qualifier = helpers::CalleeQualifier::SelfType(trait_name);
-                            } else {
-                                // `Self::f()` outside an impl block — drop qualifier (Bare).
-                                qualifier = helpers::CalleeQualifier::Bare;
-                            }
+    {
+        // A BARE Rust callee whose name is a local binding of the
+        // enclosing fn is a closure/fn-pointer call, not a call of the
+        // same-named global fn — Rust's value namespace makes the
+        // local win.
+        //
+        // "Bare" must be decided STRUCTURALLY (the `function` field is
+        // an `identifier`), NOT from `CalleeQualifier::Bare`: that
+        // variant was once `extract_rust_field`'s fallback arm for a
+        // method call whose receiver is not self / a plain identifier /
+        // a call. `ctx.db.conn()` has a `field_expression` receiver and
+        // so reported Bare — gating on the enum dropped 14 real
+        // `Database::conn` edges in this repo alone, every `cmd_*` that
+        // writes `let conn = ctx.db.conn();`, because the method name
+        // matched the local it is assigned to.
+        let bare_call = node
+            .child_by_field_name("function")
+            .is_some_and(|f| f.kind() == "identifier");
+        let shadowed = ctx.language == "rust"
+            && bare_call
+            && super::rust::shadowed_by_enclosing_local(&node, source, &callee);
+        // `self.get_mut()` with `self: Pin<&mut Self>` is `Pin::get_mut`, no
+        // project function (`rust_impls::answered_by_the_self_wrapper`).
+        let shadowed = shadowed
+            || (ctx.language == "rust"
+                && matches!(qualifier, helpers::CalleeQualifier::SelfRecv(_))
+                && super::rust_impls::answered_by_the_self_wrapper(node, source, &callee));
+        // `Object.create(null)` runs no project code (D7): with
+        // `exports.create = function () {}` a node, express's seven bound it.
+        let shadowed = shadowed
+            || super::member::js_builtin_global_call(node, source, ctx.language)
+            || super::member::js_node_builtin_call(node, source, ctx.language)
+            || super::member::js_node_builtin_member_call(node, source, ctx.language);
+        // The file's `use` names what the call's leading name stands for
+        // (D#132): `use std::sync::Mutex; Mutex::new()` is std's.
+        let use_root = if ctx.language == "rust" && !shadowed {
+            rust_use_rewrite(node, source, &mut callee, &mut qualifier)
+        } else {
+            None
+        };
+        if !shadowed {
+            // Fill SelfRecv/SelfType payload from current impl context.
+            // The helper emits these with empty payload because it
+            // doesn't know the enclosing impl's type; we know it here.
+            let needs_payload = matches!(&qualifier,
+                helpers::CalleeQualifier::SelfRecv(t) | helpers::CalleeQualifier::SelfType(t) if t.is_empty()
+            );
+            if needs_payload {
+                match &mut qualifier {
+                    helpers::CalleeQualifier::SelfRecv(t)
+                    | helpers::CalleeQualifier::SelfType(t) => {
+                        if let Some(impl_type) = ctx.current_rust_impl {
+                            *t = impl_type.to_string();
+                        } else if matches!(qualifier, helpers::CalleeQualifier::SelfRecv(_)) {
+                            // `self.f()` outside an impl (a trait's default
+                            // method) is still a method call: as a bare call it
+                            // could bind only a function not taking `self`.
+                            qualifier = helpers::CalleeQualifier::Member;
+                        } else if let Some(trait_name) = enclosing_rust_trait(node, source) {
+                            // `Self::f()` in a trait's default method names the
+                            // trait: as a bare call it could reach no
+                            // associated function at all.
+                            qualifier = helpers::CalleeQualifier::SelfType(trait_name);
+                        } else {
+                            // `Self::f()` outside an impl block — drop qualifier (Bare).
+                            qualifier = helpers::CalleeQualifier::Bare;
                         }
-                        _ => unreachable!(),
                     }
+                    _ => unreachable!(),
                 }
-                // A member call on an object (not this / a module binding) can
-                // only run a method: tell the resolver (see `member.rs`). A JS
-                // identifier receiver arrives as `Receiver`, kept only when it is
-                // an import binding, whose namespace resolution needs it.
-                let unqualified = matches!(
-                    qualifier,
-                    helpers::CalleeQualifier::Bare | helpers::CalleeQualifier::Receiver(_)
-                );
-                let member =
-                    unqualified && super::member::is_member_call(node, source, ctx.config.name);
-                // A receiver whose class the source writes down binds that class's
-                // method (see `receiver.rs`).
-                let receiver_type = unqualified
-                    .then(|| super::receiver::receiver_type(node, source, ctx.config.name))
-                    .flatten();
-                // A field the enclosing function cannot see declared (an
-                // out-of-line member, a gtest body): typed at resolution.
-                let field = (receiver_type.is_none() && member)
-                    .then(|| super::receiver::cpp_field_receiver(node, source, ctx.config.name))
-                    .flatten();
-                // A receiver that is itself a member access or call: typed at
-                // resolution through recorded fields and return types.
-                // (`this->opts_.env->f()` is one too, though its root is `this`.)
-                let chain = (receiver_type.is_none() && field.is_none() && unqualified)
-                    .then(|| super::receiver::cpp_chain_receiver(node, source, ctx.config.name))
-                    .flatten();
-                let metadata = if let Some(ty) = receiver_type {
-                    Some(serialize_rtype_metadata(&ty))
-                } else if let Some((class, field, arrow)) = field {
-                    Some(serialize_field_metadata(&class, &field, arrow))
-                } else if chain.is_some() {
-                    chain
-                } else if member {
-                    Some(super::member::MEMBER_META.to_string())
-                } else if ctx.config.name == "cpp" && is_cpp_scoped_call(node) {
-                    // `DB::Put()` names its class: tell the resolver it is not a
-                    // bare `Put()` (whose implicit `this` prefers the caller's
-                    // own class). Resolves as a bare name otherwise.
-                    Some(CPP_SCOPED_META.to_string())
-                } else {
-                    serialize_callee_qualifier(&qualifier)
-                };
-                // A qualified Rust call carries its argument count: with no
-                // overloading, default or variadic parameters, it reaches only a
-                // function taking that many (`resolve::rust_call_shape_admits`).
-                let metadata = if ctx.language == "rust" {
-                    // A method call on a receiver whose type the source writes
-                    // down carries it (D#112, `rust_receiver.rs`).
-                    let receiver = matches!(
-                        qualifier,
-                        helpers::CalleeQualifier::Receiver(_)
-                            | helpers::CalleeQualifier::Member
-                            | helpers::CalleeQualifier::Chain
-                    )
-                    .then(|| super::rust_receiver::receiver_type(node, source))
-                    .flatten();
-                    // A `self`/`Self` call cannot reach the same-named method of
-                    // another impl the language keeps apart (`rust_impls.rs`).
-                    // In an inherent impl it never leaves the crate either.
-                    let (facts, inherent) = match &qualifier {
-                        helpers::CalleeQualifier::SelfRecv(_)
-                        | helpers::CalleeQualifier::SelfType(_)
-                            if ctx.current_rust_impl.is_some() =>
-                        {
-                            (
-                                super::rust_impls::self_call_facts(node, source, &callee),
-                                super::rust_impls::in_inherent_impl(node),
-                            )
-                        }
-                        _ => (super::rust_impls::SelfCallFacts::default(), false),
-                    };
-                    metadata.map(|m| {
-                        with_self_call_facts(
-                            with_receiver_type(
-                                with_use_root(with_rust_arity(m, node), use_root),
-                                receiver,
-                            ),
-                            &facts,
-                            inherent,
-                        )
-                    })
-                } else {
-                    metadata
-                };
-                // `b()` through `import { a as b }` / `const { a: b } =
-                // require()` calls the export `a` (D#120, `member.rs`).
-                let (callee, metadata) =
-                    match super::member::js_renamed_import_call(node, source, ctx.config.name) {
-                        Some((export, module)) => {
-                            let metadata = serde_json::json!({
-                                "q": crate::acquisition::code::semantics::CALL_Q_IMPORT,
-                                "js_module": module,
-                                "v": export,
-                            })
-                            .to_string();
-                            (export, Some(metadata))
-                        }
-                        None => (callee, metadata),
-                    };
-                // `send(req)` through `var send = require('send')` (D7).
-                let metadata = match metadata {
-                    None => super::member::js_package_bound_call(node, source, ctx.config.name)
-                        .map(|spec| {
-                            serde_json::json!({
-                                "q": crate::acquisition::code::semantics::CALL_Q_PACKAGE,
-                                "v": spec,
-                            })
-                            .to_string()
-                        }),
-                    some => some,
-                };
-                results.push(ParsedRelation {
-                    source_name: scope,
-                    target_name: callee,
-                    relation: REL_CALLS.into(),
-                    metadata,
-                    source_language: String::new(),
-                    source_line: None,
-                });
             }
+            // A member call on an object (not this / a module binding) can
+            // only run a method: tell the resolver (see `member.rs`). A JS
+            // identifier receiver arrives as `Receiver`, kept only when it is
+            // an import binding, whose namespace resolution needs it.
+            let unqualified = matches!(
+                qualifier,
+                helpers::CalleeQualifier::Bare | helpers::CalleeQualifier::Receiver(_)
+            );
+            let member =
+                unqualified && super::member::is_member_call(node, source, ctx.config.name);
+            // A receiver whose class the source writes down binds that class's
+            // method (see `receiver.rs`).
+            let receiver_type = unqualified
+                .then(|| super::receiver::receiver_type(node, source, ctx.config.name))
+                .flatten();
+            // A field the enclosing function cannot see declared (an
+            // out-of-line member, a gtest body): typed at resolution.
+            let field = (receiver_type.is_none() && member)
+                .then(|| super::receiver::cpp_field_receiver(node, source, ctx.config.name))
+                .flatten();
+            // A receiver that is itself a member access or call: typed at
+            // resolution through recorded fields and return types.
+            // (`this->opts_.env->f()` is one too, though its root is `this`.)
+            let chain = (receiver_type.is_none() && field.is_none() && unqualified)
+                .then(|| super::receiver::cpp_chain_receiver(node, source, ctx.config.name))
+                .flatten();
+            let metadata = if let Some(ty) = receiver_type {
+                Some(serialize_rtype_metadata(&ty))
+            } else if let Some((class, field, arrow)) = field {
+                Some(serialize_field_metadata(&class, &field, arrow))
+            } else if chain.is_some() {
+                chain
+            } else if member {
+                Some(super::member::MEMBER_META.to_string())
+            } else if ctx.config.name == "cpp" && is_cpp_scoped_call(node) {
+                // `DB::Put()` names its class: tell the resolver it is not a
+                // bare `Put()` (whose implicit `this` prefers the caller's
+                // own class). Resolves as a bare name otherwise.
+                Some(CPP_SCOPED_META.to_string())
+            } else {
+                serialize_callee_qualifier(&qualifier)
+            };
+            // A qualified Rust call carries its argument count: with no
+            // overloading, default or variadic parameters, it reaches only a
+            // function taking that many (`resolve::rust_call_shape_admits`).
+            let metadata = if ctx.language == "rust" {
+                // A method call on a receiver whose type the source writes
+                // down carries it (D#112, `rust_receiver.rs`).
+                let receiver = matches!(
+                    qualifier,
+                    helpers::CalleeQualifier::Receiver(_)
+                        | helpers::CalleeQualifier::Member
+                        | helpers::CalleeQualifier::Chain
+                )
+                .then(|| super::rust_receiver::receiver_type(node, source))
+                .flatten();
+                // A `self`/`Self` call cannot reach the same-named method of
+                // another impl the language keeps apart (`rust_impls.rs`).
+                // In an inherent impl it never leaves the crate either.
+                let (facts, inherent) = match &qualifier {
+                    helpers::CalleeQualifier::SelfRecv(_)
+                    | helpers::CalleeQualifier::SelfType(_)
+                        if ctx.current_rust_impl.is_some() =>
+                    {
+                        (
+                            super::rust_impls::self_call_facts(node, source, &callee),
+                            super::rust_impls::in_inherent_impl(node),
+                        )
+                    }
+                    _ => (super::rust_impls::SelfCallFacts::default(), false),
+                };
+                metadata.map(|m| {
+                    with_self_call_facts(
+                        with_receiver_type(
+                            with_use_root(with_rust_arity(m, node), use_root),
+                            receiver,
+                        ),
+                        &facts,
+                        inherent,
+                    )
+                })
+            } else {
+                metadata
+            };
+            // `b()` through `import { a as b }` / `const { a: b } =
+            // require()` calls the export `a` (D#120, `member.rs`).
+            let (callee, metadata) =
+                match super::member::js_renamed_import_call(node, source, ctx.config.name) {
+                    Some((export, module)) => {
+                        let metadata = serde_json::json!({
+                            "q": crate::acquisition::code::semantics::CALL_Q_IMPORT,
+                            "js_module": module,
+                            "v": export,
+                        })
+                        .to_string();
+                        (export, Some(metadata))
+                    }
+                    None => (callee, metadata),
+                };
+            // `send(req)` through `var send = require('send')` (D7).
+            let metadata = match metadata {
+                None => super::member::js_package_bound_call(node, source, ctx.config.name).map(
+                    |spec| {
+                        serde_json::json!({
+                            "q": crate::acquisition::code::semantics::CALL_Q_PACKAGE,
+                            "v": spec,
+                        })
+                        .to_string()
+                    },
+                ),
+                some => some,
+            };
+            results.push(ParsedRelation {
+                source_name: scope,
+                target_name: callee,
+                relation: REL_CALLS.into(),
+                metadata,
+                source_language: String::new(),
+                source_line: None,
+            });
         }
     }
 }
@@ -568,7 +561,7 @@ pub(super) fn rust_use_rewrite(
     callee: &mut String,
     qualifier: &mut helpers::CalleeQualifier,
 ) -> Option<super::rust_use::UseRoot> {
-    use super::rust_use::{leftmost_name, rewrite_call, UseRewrite};
+    use super::rust_use::{UseRewrite, leftmost_name, rewrite_call};
     let function = node.child_by_field_name("function")?;
     let lead = leftmost_name(&function)?;
     let lead = node_text(&lead, source);
@@ -706,21 +699,21 @@ fn is_cpp_scoped_call(call: tree_sitter::Node) -> bool {
 /// tracking) e.g. `MyStruct { field: value }` (`MyStruct::new()` is a call
 /// already handled by the generic arm).
 fn extract_struct_literal(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
-    if let Some(scope) = ctx.active_scope {
-        if let Some(name_node) = ctx.node.child_by_field_name("name") {
-            let struct_name = node_text(&name_node, ctx.source);
-            // Strip path prefix: path::MyStruct → MyStruct
-            let short_name = struct_name.rsplit("::").next().unwrap_or(struct_name);
-            if !short_name.is_empty() {
-                results.push(ParsedRelation {
-                    source_name: scope.to_string(),
-                    target_name: short_name.to_string(),
-                    relation: REL_CALLS.into(),
-                    metadata: None,
-                    source_language: String::new(),
-                    source_line: None,
-                });
-            }
+    if let Some(scope) = ctx.active_scope
+        && let Some(name_node) = ctx.node.child_by_field_name("name")
+    {
+        let struct_name = node_text(&name_node, ctx.source);
+        // Strip path prefix: path::MyStruct → MyStruct
+        let short_name = struct_name.rsplit("::").next().unwrap_or(struct_name);
+        if !short_name.is_empty() {
+            results.push(ParsedRelation {
+                source_name: scope.to_string(),
+                target_name: short_name.to_string(),
+                relation: REL_CALLS.into(),
+                metadata: None,
+                source_language: String::new(),
+                source_line: None,
+            });
         }
     }
 }
@@ -836,17 +829,18 @@ fn extract_php_new(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
         } else {
             Some(node_text(&ty, source).to_string())
         };
-        if let Some(name) = name {
-            if !name.is_empty() && !matches!(name.as_str(), "self" | "static" | "parent") {
-                results.push(ParsedRelation {
-                    source_name: scope.to_string(),
-                    target_name: name,
-                    relation: REL_CALLS.into(),
-                    metadata: None,
-                    source_language: String::new(),
-                    source_line: None,
-                });
-            }
+        if let Some(name) = name
+            && !name.is_empty()
+            && !matches!(name.as_str(), "self" | "static" | "parent")
+        {
+            results.push(ParsedRelation {
+                source_name: scope.to_string(),
+                target_name: name,
+                relation: REL_CALLS.into(),
+                metadata: None,
+                source_language: String::new(),
+                source_line: None,
+            });
         }
     }
 }
@@ -904,19 +898,18 @@ fn extract_ruby_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
         let method_name = node_text(&method_node, source);
         // require 'json' / require_relative 'helper'
         if method_name == "require" || method_name == "require_relative" {
-            if let Some(args) = node.child_by_field_name("arguments") {
-                if let Some(first_arg) = args.named_child(0) {
-                    if let Some(string_val) = extract_string_from_subtree(&first_arg, source) {
-                        results.push(ParsedRelation {
-                            source_name: ctx.scope_or_module().to_string(),
-                            target_name: string_val,
-                            relation: REL_IMPORTS.into(),
-                            metadata: None,
-                            source_language: String::new(),
-                            source_line: None,
-                        });
-                    }
-                }
+            if let Some(args) = node.child_by_field_name("arguments")
+                && let Some(first_arg) = args.named_child(0)
+                && let Some(string_val) = extract_string_from_subtree(&first_arg, source)
+            {
+                results.push(ParsedRelation {
+                    source_name: ctx.scope_or_module().to_string(),
+                    target_name: string_val,
+                    relation: REL_IMPORTS.into(),
+                    metadata: None,
+                    source_language: String::new(),
+                    source_line: None,
+                });
             }
         } else {
             // Regular method call. Top-level calls attribute to `<module>` (same
@@ -946,19 +939,19 @@ fn extract_ruby_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
 /// Unlike the python/ruby/php/csharp arms this one requires a REAL scope: Java has
 /// no executable file top level, so there is nothing for `<module>` to mean.
 fn extract_java_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
-    if let Some(scope) = ctx.active_scope {
-        if let Some(name_node) = ctx.node.child_by_field_name("name") {
-            let callee = node_text(&name_node, ctx.source).to_string();
-            if !callee.is_empty() {
-                results.push(ParsedRelation {
-                    source_name: scope.to_string(),
-                    target_name: callee,
-                    relation: REL_CALLS.into(),
-                    metadata: None,
-                    source_language: String::new(),
-                    source_line: None,
-                });
-            }
+    if let Some(scope) = ctx.active_scope
+        && let Some(name_node) = ctx.node.child_by_field_name("name")
+    {
+        let callee = node_text(&name_node, ctx.source).to_string();
+        if !callee.is_empty() {
+            results.push(ParsedRelation {
+                source_name: scope.to_string(),
+                target_name: callee,
+                relation: REL_CALLS.into(),
+                metadata: None,
+                source_language: String::new(),
+                source_line: None,
+            });
         }
     }
 }
@@ -981,10 +974,10 @@ fn extract_php_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
         // The method name is the second `name` child
         let mut names = Vec::new();
         for i in 0..node.child_count() {
-            if let Some(child) = node.child(i) {
-                if child.kind() == "name" {
-                    names.push(node_text(&child, source).to_string());
-                }
+            if let Some(child) = node.child(i)
+                && child.kind() == "name"
+            {
+                names.push(node_text(&child, source).to_string());
             }
         }
         names.pop() // Last name is the method
@@ -1000,17 +993,17 @@ fn extract_php_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
             })
             .map(|n| node_text(&n, source).to_string())
     };
-    if let Some(name) = callee {
-        if !name.is_empty() {
-            results.push(ParsedRelation {
-                source_name: scope.to_string(),
-                target_name: name,
-                relation: REL_CALLS.into(),
-                metadata: None,
-                source_language: String::new(),
-                source_line: None,
-            });
-        }
+    if let Some(name) = callee
+        && !name.is_empty()
+    {
+        results.push(ParsedRelation {
+            source_name: scope.to_string(),
+            target_name: name,
+            relation: REL_CALLS.into(),
+            metadata: None,
+            source_language: String::new(),
+            source_line: None,
+        });
     }
 }
 
@@ -1034,17 +1027,17 @@ fn extract_csharp_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
             }
             _ => None,
         };
-        if let Some(name) = callee {
-            if !name.is_empty() {
-                results.push(ParsedRelation {
-                    source_name: scope.to_string(),
-                    target_name: name,
-                    relation: REL_CALLS.into(),
-                    metadata: None,
-                    source_language: String::new(),
-                    source_line: None,
-                });
-            }
+        if let Some(name) = callee
+            && !name.is_empty()
+        {
+            results.push(ParsedRelation {
+                source_name: scope.to_string(),
+                target_name: name,
+                relation: REL_CALLS.into(),
+                metadata: None,
+                source_language: String::new(),
+                source_line: None,
+            });
         }
     }
 }

@@ -27,7 +27,10 @@ GITHUB_COMMIT_MSG ?=
 export GITHUB_COMMIT_MSG
 
 CARGO  ?= cargo
-PYTHON ?= python3
+# The Python of .python-version (the release uses it) when installed, else python3. `make ci`
+# refuses one older than 3.13.
+PYTHON_VERSION := $(shell cut -d. -f1-2 .python-version 2>/dev/null)
+PYTHON ?= $(or $(shell command -v python$(PYTHON_VERSION) 2>/dev/null),python3)
 # Empty builds for the host. ./dev.sh passes aarch64-apple-darwin, so its output and the
 # checks share target/<triple>/.
 CARGO_TARGET ?=
@@ -54,7 +57,7 @@ RUN_CHECKS = if ! $(MAKE) --no-print-directory ci security; then echo "error: th
 # Files that hold secrets by their name. Never staged by github-push (.gitignore lists them too).
 SECRET_FILES := '.env' '.env.*' '*.pem' '*.key' '*.p8' '*.p12' '*.pfx' '*.keystore' '*.jks' ':!.env.example'
 
-.PHONY: help ci check lint test check-workflows check-secret-files security secrets audit \
+.PHONY: help ci check lint source-checks test check-workflows check-secret-files security secrets audit \
 	lint-workflows hooks ci-push act audit-schedule audit-unschedule git-check github-check \
 	github-auth git-init git-main require-repo require-main require-origin github-initial-commit \
 	github-repo-create github-remote-ssh github-verify github-pull github-push github-bootstrap \
@@ -64,12 +67,21 @@ help: ## Show the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 # The checks the release workflow runs on each of the four targets, here on this machine's own:
-# the lock, a native toolchain, `make check`, no tracked secret file, and a tree the checks left
-# as they found it. The pre-push hook runs it.
-ci: ## Local CI: lock, native toolchain, lint, tests, secret files, tree left unchanged
+# the lock, the pinned native toolchain and a Python of at least 3.13, `make check`, no tracked
+# secret file, and a tree the checks left as they found it. The pre-push hook runs it. A rustc
+# first on PATH that is not rust-toolchain.toml's (a Homebrew one, say) is refused, not used.
+ci: ## Local CI: lock, pinned native toolchain, lint, tests, secret files, tree left unchanged
 	@$(STRICT); \
 	BEFORE=$$( $(WORKTREE_TREE) ); \
 	rm -f $(CI_STAMP); \
+	PINNED=$$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$$/\1/p' rust-toolchain.toml); \
+	RELEASE=$$($${RUSTC:-rustc} -vV | sed -n 's/^release: //p'); \
+	if [ -z "$$PINNED" ] || [ "$$RELEASE" != "$$PINNED" ]; then \
+		echo "error: rustc $$RELEASE is not the pinned $$PINNED (rust-toolchain.toml); put rustup's toolchain first on PATH, or use ./dev.sh"; \
+		exit 1; \
+	fi; \
+	$(PYTHON) -c 'import sys; sys.exit(sys.version_info < (3, 13))' || { \
+		echo "error: $(PYTHON) is older than Python 3.13; install the one in .python-version"; exit 1; }; \
 	$(CARGO) fetch --locked; \
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) scripts/check_native_host.py "$(if $(CARGO_TARGET),$(CARGO_TARGET),$$(rustc -vV | sed -n 's/^host: //p'))"; \
 	$(MAKE) --no-print-directory check check-secret-files; \
@@ -89,9 +101,12 @@ ci: ## Local CI: lock, native toolchain, lint, tests, secret files, tree left un
 check: lint test ## Lint and the tests: the core of `make ci`
 
 # `--locked`: a check never rewrites Cargo.lock.
-lint: check-workflows ## Workflows, formatting, strict Clippy, source and SQLite checks
+lint: check-workflows source-checks ## Workflows, formatting, strict Clippy, source and SQLite checks
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --locked $(TARGET_FLAG) --all-targets --all-features -- -D warnings
+
+# Stdlib only and seconds long; the pre-commit hook runs them too.
+source-checks: ## The SQL-engine, icon, packaging and workflow checks of scripts/
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) scripts/check_sqlite.py
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) scripts/test_desktop_assets.py
 

@@ -1,16 +1,16 @@
 //! Opt-in, authenticated loopback REST. A strict HTTP/1.1 JSON subset parsed by httparse.
 //! One bounded request per connection; no browser origin, anonymous route, chunked upload,
 //! proxy trust, public bind, WebSocket, SSE, or implicit MCP-over-HTTP compatibility claim.
-use super::{contracts, App};
-use crate::error::{require, Error, Result};
+use super::{App, contracts};
+use crate::error::{Error, Result, require};
 use crate::relation::{identifier, now_ms, random_id};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -58,13 +58,10 @@ impl RestServer {
                     let active = active.clone();
                     let port = self.port;
                     std::thread::spawn(move || {
-                        struct Slot(Arc<AtomicUsize>);
-                        impl Drop for Slot {
-                            fn drop(&mut self) {
-                                self.0.fetch_sub(1, Ordering::AcqRel);
-                            }
-                        }
-                        let _slot = Slot(active);
+                        // Release the slot even if the handler panics.
+                        let _slot = std::mem::DropGuard::new(active, |active| {
+                            active.fetch_sub(1, Ordering::AcqRel);
+                        });
                         let _ = handle(&app, stream, port);
                     });
                 }
@@ -344,9 +341,11 @@ fn route(verb: &str, target: &str) -> Result<(&'static str, Map<String, Value>)>
         )?;
         // Numeric query fields map to the same typed DTOs as CLI/IPC/MCP input.
         let typed = if key.starts_with("expected_") || key == "tx_as_of" {
-            json!(value
-                .parse::<u64>()
-                .map_err(|_| Error::invalid("Expected an unsigned integer query parameter"))?)
+            json!(
+                value
+                    .parse::<u64>()
+                    .map_err(|_| Error::invalid("Expected an unsigned integer query parameter"))?
+            )
         } else if value == "true" || value == "false" {
             json!(value == "true")
         } else {
@@ -432,7 +431,11 @@ fn write_response(
         _ => "Internal Server Error",
     };
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    write!(stream,"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Correlation-Id: {correlation}\r\n\r\n",bytes.len())?;
+    write!(
+        stream,
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Correlation-Id: {correlation}\r\n\r\n",
+        bytes.len()
+    )?;
     stream.write_all(&bytes)?;
     stream.flush()?;
     Ok(())
@@ -490,9 +493,11 @@ mod tests {
             (status, body["code"].as_str()),
             (401, Some("AUTH_REQUIRED"))
         );
-        assert!(body["correlation_id"]
-            .as_str()
-            .is_some_and(|c| c.starts_with("http:")));
+        assert!(
+            body["correlation_id"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("http:"))
+        );
         let (status, _) = exchange(get("/api/v1/status", "localhost:1", Some(&owner)));
         assert_eq!(status, 403);
         let (status, _) = exchange(format!(
@@ -513,9 +518,11 @@ mod tests {
             payload.len()
         ));
         assert_eq!(status, 200, "{body}");
-        assert!(body["entity_id"]
-            .as_str()
-            .is_some_and(|id| id.starts_with("ent:")));
+        assert!(
+            body["entity_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("ent:"))
+        );
         let (status, body) = exchange(get("/api/v1/relation-types", &host, Some(&owner)));
         assert_eq!(status, 200);
         assert!(body.as_array().is_some_and(|types| !types.is_empty()));

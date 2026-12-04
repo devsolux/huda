@@ -5,9 +5,9 @@
 //! paths (`crate::acquisition::code::semantics::FOO`) and type-position usages (`field: MyType`,
 //! `-> MyType`, `Vec<MyType>`).
 
-use super::super::{node_text, NamedChildAt};
-use super::helpers::MAX_SUBTREE_DEPTH;
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
+use super::helpers::MAX_SUBTREE_DEPTH;
 use crate::acquisition::code::semantics::{REL_CALLS, REL_IMPLEMENTS, REL_IMPORTS, REL_REFERENCES};
 
 /// Leftmost path segment of a `use` argument: `std::fs` → "std",
@@ -218,10 +218,10 @@ pub(super) fn enclosing_inline_mods(node: &tree_sitter::Node, source: &str) -> V
     let mut mods = Vec::new();
     let mut cur = node.parent();
     while let Some(n) = cur {
-        if n.kind() == "mod_item" {
-            if let Some(name) = n.child_by_field_name("name") {
-                mods.push(node_text(&name, source).to_string());
-            }
+        if n.kind() == "mod_item"
+            && let Some(name) = n.child_by_field_name("name")
+        {
+            mods.push(node_text(&name, source).to_string());
         }
         cur = n.parent();
     }
@@ -459,14 +459,11 @@ pub(super) fn extract_rust_type_reference(
         // emit a `references` edge (would be a double edge — same target).
         if parent.kind() == "scoped_type_identifier"
             && parent.child_by_field_name("name").map(|n| n.id()) == Some(node.id())
+            && let Some(grandparent) = parent.parent()
+            && grandparent.kind() == "struct_expression"
+            && grandparent.child_by_field_name("name").map(|n| n.id()) == Some(parent.id())
         {
-            if let Some(grandparent) = parent.parent() {
-                if grandparent.kind() == "struct_expression"
-                    && grandparent.child_by_field_name("name").map(|n| n.id()) == Some(parent.id())
-                {
-                    return None;
-                }
-            }
+            return None;
         }
     }
     let name = node_text(node, source);
@@ -536,8 +533,8 @@ pub(super) fn extract_rust_macro_token_call(
     if next.kind() != "token_tree" || source.as_bytes().get(next.start_byte()) != Some(&b'(') {
         return None;
     }
-    if let Some(prev) = node.prev_sibling() {
-        if matches!(
+    if let Some(prev) = node.prev_sibling()
+        && matches!(
             prev.kind(),
             "." | "::"
                 | "$"
@@ -549,9 +546,9 @@ pub(super) fn extract_rust_macro_token_call(
                 | "mod"
                 | "type"
                 | "impl"
-        ) {
-            return None;
-        }
+        )
+    {
+        return None;
     }
     // Configuration predicates are not code. `#[cfg(not(windows))]` and
     // `cfg!(any(unix))` put `not(…)` / `any(…)` in a token_tree byte-identical to
@@ -690,13 +687,13 @@ fn is_pattern_arg_list(tt: &tree_sitter::Node, source: &str) -> bool {
         return false;
     }
     // Shape 1: a real `macro_invocation` node (macro written at expression level).
-    if let Some(parent) = tt.parent() {
-        if parent.kind() == "macro_invocation" {
-            return parent
-                .child_by_field_name("macro")
-                .map(|m| node_text(&m, source))
-                .is_some_and(|name| PATTERN_ARG_MACROS.contains(&name));
-        }
+    if let Some(parent) = tt.parent()
+        && parent.kind() == "macro_invocation"
+    {
+        return parent
+            .child_by_field_name("macro")
+            .map(|m| node_text(&m, source))
+            .is_some_and(|name| PATTERN_ARG_MACROS.contains(&name));
     }
     // Shape 2: raw tokens inside an outer macro's token_tree — `matches` `!` `(…)`.
     let Some(bang) = tt.prev_sibling() else {
@@ -929,12 +926,11 @@ fn binder_shadows_call(node: &tree_sitter::Node, source: &str, name: &str) -> bo
                     if stmt.start_byte() >= child.start_byte() {
                         break;
                     }
-                    if stmt.kind() == "let_declaration" {
-                        if let Some(pat) = stmt.child_by_field_name("pattern") {
-                            if pattern_binds(&pat, source, name) {
-                                return true;
-                            }
-                        }
+                    if stmt.kind() == "let_declaration"
+                        && let Some(pat) = stmt.child_by_field_name("pattern")
+                        && pattern_binds(&pat, source, name)
+                    {
+                        return true;
                     }
                 }
             }
@@ -965,16 +961,13 @@ fn binder_shadows_call(node: &tree_sitter::Node, source: &str, name: &str) -> bo
                     .child_by_field_name("consequence")
                     .or_else(|| n.child_by_field_name("body"))
                     .is_some_and(|b| b.id() == child.id());
-                if guarded {
-                    if let Some(cond) = n.child_by_field_name("condition") {
-                        if cond.kind() == "let_condition" {
-                            if let Some(pat) = cond.child_by_field_name("pattern") {
-                                if pattern_binds(&pat, source, name) {
-                                    return true;
-                                }
-                            }
-                        }
-                    }
+                if guarded
+                    && let Some(cond) = n.child_by_field_name("condition")
+                    && cond.kind() == "let_condition"
+                    && let Some(pat) = cond.child_by_field_name("pattern")
+                    && pattern_binds(&pat, source, name)
+                {
+                    return true;
                 }
             }
             "closure_expression" => {
@@ -1164,25 +1157,24 @@ fn collect_rust_binding_names(
     if matches!(
         node.kind(),
         "let_declaration" | "let_condition" | "match_arm" | "for_expression"
-    ) {
-        if let Some(pat) = node.child_by_field_name("pattern") {
-            // A `match_arm`'s `pattern` field is a `match_pattern`, which wraps
-            // BOTH the pattern and an optional `if` GUARD. The guard is an
-            // ordinary expression, not a binder, so sweeping it in collected
-            // every identifier it mentions — including called function names.
-            // `Ok(c) if Path::new(p).is_relative() && !is_cwd_anchored(p) =>`
-            // made `is_cwd_anchored` look like a local, suppressing the real
-            // call edge from `cmd_grep` to the fn at cli.rs:580. Over-collection
-            // is precision-safe for BINDERS (a variant name costs nothing) but
-            // not for a guard, which is where callees live.
-            let binder = if pat.kind() == "match_pattern" {
-                pat.named_child(0)
-            } else {
-                Some(pat)
-            };
-            if let Some(b) = binder {
-                collect_param_idents(&b, source, out, 0);
-            }
+    ) && let Some(pat) = node.child_by_field_name("pattern")
+    {
+        // A `match_arm`'s `pattern` field is a `match_pattern`, which wraps
+        // BOTH the pattern and an optional `if` GUARD. The guard is an
+        // ordinary expression, not a binder, so sweeping it in collected
+        // every identifier it mentions — including called function names.
+        // `Ok(c) if Path::new(p).is_relative() && !is_cwd_anchored(p) =>`
+        // made `is_cwd_anchored` look like a local, suppressing the real
+        // call edge from `cmd_grep` to the fn at cli.rs:580. Over-collection
+        // is precision-safe for BINDERS (a variant name costs nothing) but
+        // not for a guard, which is where callees live.
+        let binder = if pat.kind() == "match_pattern" {
+            pat.named_child(0)
+        } else {
+            Some(pat)
+        };
+        if let Some(b) = binder {
+            collect_param_idents(&b, source, out, 0);
         }
     }
     for i in 0..node.named_child_count() {

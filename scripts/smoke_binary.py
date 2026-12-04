@@ -3,13 +3,13 @@
 from pathlib import Path
 import subprocess
 import sys
-from package_desktop import ROOT, TARGETS, check_binary, metadata, native_host
+from package_desktop import TARGETS, check_binary, metadata, native_host, target_directory
 
 if len(sys.argv) != 2 or sys.argv[1] not in TARGETS:
     raise SystemExit("Provide exactly one native Rust target")
 target = sys.argv[1]
 native_host(target)
-exe = ROOT / "target" / target / "release" / ("huda.exe" if "windows" in target else "huda")
+exe = target_directory() / target / "release" / ("huda.exe" if "windows" in target else "huda")
 check_binary(exe, target)
 for argument in ("--version", "--help"):
     result = subprocess.run([str(exe), argument], capture_output=True, text=True, check=True, timeout=20)

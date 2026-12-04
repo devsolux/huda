@@ -29,7 +29,7 @@
 //! `no_node_kind_reaches_two_heritage_or_export_rows` in `super::tests`.
 
 use super::super::lang_config::LanguageConfig;
-use super::super::{node_text, NamedChildAt};
+use super::super::{NamedChildAt, node_text};
 use super::{LangKey, ParsedRelation};
 use crate::acquisition::code::semantics::{REL_IMPLEMENTS, REL_INHERITS};
 
@@ -183,10 +183,10 @@ pub(super) fn run_heritage_passes(ctx: &HeritageCtx, results: &mut Vec<ParsedRel
         }
         // A node with no parent is not "under" anything, so it is never vetoed —
         // the original arm spelled this as `parent().map(kind) != Some(..)`.
-        if let Some(parent) = ctx.node.parent() {
-            if pass.not_under.contains(&parent.kind()) {
-                continue;
-            }
+        if let Some(parent) = ctx.node.parent()
+            && pass.not_under.contains(&parent.kind())
+        {
+            continue;
         }
         (pass.extract)(ctx, results);
     }
@@ -328,12 +328,11 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
                     if let Some(inner) = child.named_child_at(j) {
                         if inner.kind() == "extends_clause" {
                             for k in 0..inner.named_child_count() {
-                                if let Some(type_node) = inner.named_child_at(k) {
-                                    if type_node.kind() == "identifier"
-                                        || type_node.kind() == "type_identifier"
-                                    {
-                                        parents.push(node_text(&type_node, source).to_string());
-                                    }
+                                if let Some(type_node) = inner.named_child_at(k)
+                                    && (type_node.kind() == "identifier"
+                                        || type_node.kind() == "type_identifier")
+                                {
+                                    parents.push(node_text(&type_node, source).to_string());
                                 }
                             }
                         }
@@ -350,10 +349,10 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
                     if let Some(list) = child.named_child_at(k) {
                         if list.kind() == "type_list" {
                             for m in 0..list.named_child_count() {
-                                if let Some(t) = list.named_child_at(m) {
-                                    if matches!(t.kind(), "type_identifier" | "identifier") {
-                                        parents.push(node_text(&t, source).to_string());
-                                    }
+                                if let Some(t) = list.named_child_at(m)
+                                    && matches!(t.kind(), "type_identifier" | "identifier")
+                                {
+                                    parents.push(node_text(&t, source).to_string());
                                 }
                             }
                         } else if matches!(list.kind(), "type_identifier" | "identifier") {
@@ -373,10 +372,10 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
                             }
                             // `interface A extends B<T>` — index the base name.
                             "generic_type" => {
-                                if let Some(inner) = t.named_child(0) {
-                                    if matches!(inner.kind(), "type_identifier" | "identifier") {
-                                        parents.push(node_text(&inner, source).to_string());
-                                    }
+                                if let Some(inner) = t.named_child(0)
+                                    && matches!(inner.kind(), "type_identifier" | "identifier")
+                                {
+                                    parents.push(node_text(&inner, source).to_string());
                                 }
                             }
                             _ => {}
@@ -387,10 +386,10 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
             "argument_list" => {
                 // Python: class Dog(Animal, Pet) — extract all parent classes
                 for k in 0..child.named_child_count() {
-                    if let Some(inner) = child.named_child_at(k) {
-                        if inner.kind() == "identifier" || inner.kind() == "dotted_name" {
-                            parents.push(node_text(&inner, source).to_string());
-                        }
+                    if let Some(inner) = child.named_child_at(k)
+                        && (inner.kind() == "identifier" || inner.kind() == "dotted_name")
+                    {
+                        parents.push(node_text(&inner, source).to_string());
                     }
                 }
             }
@@ -412,10 +411,10 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
                             // the text-clean fallback below and produced "with M".)
                             "mixins" => {
                                 for m in 0..inner.named_child_count() {
-                                    if let Some(mix) = inner.named_child_at(m) {
-                                        if matches!(mix.kind(), "type_identifier" | "identifier") {
-                                            parents.push(node_text(&mix, source).to_string());
-                                        }
+                                    if let Some(mix) = inner.named_child_at(m)
+                                        && matches!(mix.kind(), "type_identifier" | "identifier")
+                                    {
+                                        parents.push(node_text(&mix, source).to_string());
                                     }
                                 }
                             }
@@ -438,16 +437,16 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
                 // Kotlin: class UserService : BaseService, UserRepository
                 // delegation_specifiers -> delegation_specifier -> user_type -> identifier
                 for k in 0..child.named_child_count() {
-                    if let Some(spec) = child.named_child_at(k) {
-                        if spec.kind() == "delegation_specifier" {
-                            // Walk through user_type to find the identifier
-                            if let Some(user_type) = spec.named_child(0) {
-                                if let Some(ident) = user_type.named_child(0) {
-                                    let name = node_text(&ident, source).to_string();
-                                    if !name.is_empty() {
-                                        parents.push(name);
-                                    }
-                                }
+                    if let Some(spec) = child.named_child_at(k)
+                        && spec.kind() == "delegation_specifier"
+                    {
+                        // Walk through user_type to find the identifier
+                        if let Some(user_type) = spec.named_child(0)
+                            && let Some(ident) = user_type.named_child(0)
+                        {
+                            let name = node_text(&ident, source).to_string();
+                            if !name.is_empty() {
+                                parents.push(name);
                             }
                         }
                     }
@@ -457,12 +456,12 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
                 // PHP: class Dog extends Animal
                 // base_clause -> name (the parent class)
                 for k in 0..child.named_child_count() {
-                    if let Some(inner) = child.named_child_at(k) {
-                        if inner.kind() == "name" || inner.kind() == "qualified_name" {
-                            let name = node_text(&inner, source).to_string();
-                            if !name.is_empty() {
-                                parents.push(name);
-                            }
+                    if let Some(inner) = child.named_child_at(k)
+                        && (inner.kind() == "name" || inner.kind() == "qualified_name")
+                    {
+                        let name = node_text(&inner, source).to_string();
+                        if !name.is_empty() {
+                            parents.push(name);
                         }
                     }
                 }
@@ -479,10 +478,10 @@ pub(super) fn extract_superclasses(node: &tree_sitter::Node, source: &str) -> Ve
                     } else {
                         Some(node_text(&inherits_from, source).to_string())
                     };
-                    if let Some(name) = name {
-                        if !name.is_empty() {
-                            parents.push(name);
-                        }
+                    if let Some(name) = name
+                        && !name.is_empty()
+                    {
+                        parents.push(name);
                     }
                 }
             }
@@ -507,40 +506,37 @@ pub(super) fn extract_implements(
             // TS/JS: class_heritage contains implements_clause children
             "class_heritage" => {
                 for j in 0..child.named_child_count() {
-                    if let Some(inner) = child.named_child_at(j) {
-                        if inner.kind() == "implements_clause" {
-                            for k in 0..inner.named_child_count() {
-                                if let Some(type_node) = inner.named_child_at(k) {
-                                    if type_node.kind() == "type_identifier"
-                                        || type_node.kind() == "identifier"
-                                    {
-                                        results.push(ParsedRelation {
-                                            source_name: class_name.to_string(),
-                                            target_name: node_text(&type_node, source).to_string(),
-                                            relation: REL_IMPLEMENTS.into(),
-                                            metadata: None,
-                                            source_language: String::new(),
-                                            source_line: None,
-                                        });
-                                    }
-                                    // Handle generic_type: IService<T> -> extract IService
-                                    if type_node.kind() == "generic_type" {
-                                        if let Some(name_node) = type_node.named_child(0) {
-                                            if name_node.kind() == "type_identifier"
-                                                || name_node.kind() == "identifier"
-                                            {
-                                                results.push(ParsedRelation {
-                                                    source_name: class_name.to_string(),
-                                                    target_name: node_text(&name_node, source)
-                                                        .to_string(),
-                                                    relation: REL_IMPLEMENTS.into(),
-                                                    metadata: None,
-                                                    source_language: String::new(),
-                                                    source_line: None,
-                                                });
-                                            }
-                                        }
-                                    }
+                    if let Some(inner) = child.named_child_at(j)
+                        && inner.kind() == "implements_clause"
+                    {
+                        for k in 0..inner.named_child_count() {
+                            if let Some(type_node) = inner.named_child_at(k) {
+                                if type_node.kind() == "type_identifier"
+                                    || type_node.kind() == "identifier"
+                                {
+                                    results.push(ParsedRelation {
+                                        source_name: class_name.to_string(),
+                                        target_name: node_text(&type_node, source).to_string(),
+                                        relation: REL_IMPLEMENTS.into(),
+                                        metadata: None,
+                                        source_language: String::new(),
+                                        source_line: None,
+                                    });
+                                }
+                                // Handle generic_type: IService<T> -> extract IService
+                                if type_node.kind() == "generic_type"
+                                    && let Some(name_node) = type_node.named_child(0)
+                                    && (name_node.kind() == "type_identifier"
+                                        || name_node.kind() == "identifier")
+                                {
+                                    results.push(ParsedRelation {
+                                        source_name: class_name.to_string(),
+                                        target_name: node_text(&name_node, source).to_string(),
+                                        relation: REL_IMPLEMENTS.into(),
+                                        metadata: None,
+                                        source_language: String::new(),
+                                        source_line: None,
+                                    });
                                 }
                             }
                         }
@@ -551,19 +547,19 @@ pub(super) fn extract_implements(
             // class_interface_clause -> name children
             "class_interface_clause" => {
                 for j in 0..child.named_child_count() {
-                    if let Some(inner) = child.named_child_at(j) {
-                        if inner.kind() == "name" || inner.kind() == "qualified_name" {
-                            let name = node_text(&inner, source).to_string();
-                            if !name.is_empty() {
-                                results.push(ParsedRelation {
-                                    source_name: class_name.to_string(),
-                                    target_name: name,
-                                    relation: REL_IMPLEMENTS.into(),
-                                    metadata: None,
-                                    source_language: String::new(),
-                                    source_line: None,
-                                });
-                            }
+                    if let Some(inner) = child.named_child_at(j)
+                        && (inner.kind() == "name" || inner.kind() == "qualified_name")
+                    {
+                        let name = node_text(&inner, source).to_string();
+                        if !name.is_empty() {
+                            results.push(ParsedRelation {
+                                source_name: class_name.to_string(),
+                                target_name: name,
+                                relation: REL_IMPLEMENTS.into(),
+                                metadata: None,
+                                source_language: String::new(),
+                                source_line: None,
+                            });
                         }
                     }
                 }
@@ -575,17 +571,17 @@ pub(super) fn extract_implements(
                     && child.named_child(0).map(|c| c.kind()) != Some("type_list") =>
             {
                 for j in 0..child.named_child_count() {
-                    if let Some(t) = child.named_child_at(j) {
-                        if matches!(t.kind(), "type_identifier" | "identifier") {
-                            results.push(ParsedRelation {
-                                source_name: class_name.to_string(),
-                                target_name: node_text(&t, source).to_string(),
-                                relation: REL_IMPLEMENTS.into(),
-                                metadata: None,
-                                source_language: String::new(),
-                                source_line: None,
-                            });
-                        }
+                    if let Some(t) = child.named_child_at(j)
+                        && matches!(t.kind(), "type_identifier" | "identifier")
+                    {
+                        results.push(ParsedRelation {
+                            source_name: class_name.to_string(),
+                            target_name: node_text(&t, source).to_string(),
+                            relation: REL_IMPLEMENTS.into(),
+                            metadata: None,
+                            source_language: String::new(),
+                            source_line: None,
+                        });
                     }
                 }
             }
@@ -595,19 +591,18 @@ pub(super) fn extract_implements(
                     if let Some(inner) = child.named_child_at(j) {
                         if inner.kind() == "type_list" {
                             for k in 0..inner.named_child_count() {
-                                if let Some(type_node) = inner.named_child_at(k) {
-                                    if type_node.kind() == "type_identifier"
-                                        || type_node.kind() == "identifier"
-                                    {
-                                        results.push(ParsedRelation {
-                                            source_name: class_name.to_string(),
-                                            target_name: node_text(&type_node, source).to_string(),
-                                            relation: REL_IMPLEMENTS.into(),
-                                            metadata: None,
-                                            source_language: String::new(),
-                                            source_line: None,
-                                        });
-                                    }
+                                if let Some(type_node) = inner.named_child_at(k)
+                                    && (type_node.kind() == "type_identifier"
+                                        || type_node.kind() == "identifier")
+                                {
+                                    results.push(ParsedRelation {
+                                        source_name: class_name.to_string(),
+                                        target_name: node_text(&type_node, source).to_string(),
+                                        relation: REL_IMPLEMENTS.into(),
+                                        metadata: None,
+                                        source_language: String::new(),
+                                        source_line: None,
+                                    });
                                 }
                             }
                         }

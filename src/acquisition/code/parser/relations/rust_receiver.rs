@@ -49,8 +49,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::helpers::MAX_SUBTREE_DEPTH;
-use super::rust_use::{type_binding_name, type_origin, type_path, value_origin, TypeOrigin};
-use super::{node_text, NamedChildAt};
+use super::rust_use::{TypeOrigin, type_binding_name, type_origin, type_path, value_origin};
+use super::{NamedChildAt, node_text};
 
 /// A receiver's type as the resolver reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,7 +272,7 @@ impl<'s> Cx<'s> {
             TyOut::Fn(f) => return f.peeled.map(TyOut::Recv),
             // `Option`/`Result` decided without their argument: unknown inside.
             TyOut::Recv(RecvTy::Foreign(n)) if matches!(n.as_str(), "Option" | "Result") => {
-                return None
+                return None;
             }
             TyOut::Recv(_) => return Some(ty),
         };
@@ -345,10 +345,11 @@ impl<'s> Cx<'s> {
                         };
                     }
                     let ty = self.classify_path(function, owner)?;
-                    if let RecvTy::Foreign(name) = &ty {
-                        if !NO_DEREF_GENERICS.contains(&name.as_str()) && may_deref(name) {
-                            return None;
-                        }
+                    if let RecvTy::Foreign(name) = &ty
+                        && !NO_DEREF_GENERICS.contains(&name.as_str())
+                        && may_deref(name)
+                    {
+                        return None;
                     }
                     return Some(TyOut::Recv(ty));
                 }
@@ -530,12 +531,11 @@ impl<'s> Cx<'s> {
                         .child_by_field_name("consequence")
                         .or_else(|| n.child_by_field_name("body"))
                         .is_some_and(|b| b.id() == child.id());
-                    if guarded {
-                        if let Some(cond) = n.child_by_field_name("condition") {
-                            if binds_in_let_conditions(cond, name, self.source, 0) {
-                                return None;
-                            }
-                        }
+                    if guarded
+                        && let Some(cond) = n.child_by_field_name("condition")
+                        && binds_in_let_conditions(cond, name, self.source, 0)
+                    {
+                        return None;
                     }
                 }
                 "closure_expression" => {
@@ -799,10 +799,10 @@ impl<'s> Cx<'s> {
     /// type a `use … as` renames.
     fn real_name(&self, at: tree_sitter::Node, segments: &[String]) -> String {
         let last = segments.last().cloned().unwrap_or_default();
-        if segments.len() == 1 {
-            if let Some(real) = type_binding_name(&at, self.source, &last) {
-                return real;
-            }
+        if segments.len() == 1
+            && let Some(real) = type_binding_name(&at, self.source, &last)
+        {
+            return real;
         }
         last
     }

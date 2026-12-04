@@ -1,6 +1,7 @@
 //! Native tray lifetime and window actions, owned only by the desktop/main thread.
 use eframe::egui;
 use huda::error::{Error, Result};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -68,7 +69,7 @@ impl Tray {
             }
         }));
         let wake = context.clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let action = match event.id.0.as_str() {
                 "show" => Action::Show,
                 "ask" => Action::Ask,
@@ -79,7 +80,7 @@ impl Tray {
             };
             let _ = sender.try_send(action);
             wake.request_repaint();
-        }));
+        })));
         Ok(Self {
             _icon: icon,
             events,
@@ -97,7 +98,7 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
-        MenuEvent::set_event_handler(None::<fn(MenuEvent)>);
+        MenuEvent::set_event_handler(None);
     }
 }
 
@@ -113,7 +114,7 @@ impl AppMenu {
     pub fn create() -> Result<Option<Self>> {
         #[cfg(target_os = "macos")]
         {
-            use tray_icon::menu::{accelerator::Accelerator, AboutMetadata, Submenu};
+            use tray_icon::menu::{AboutMetadata, Submenu, accelerator::Accelerator};
             let failed = |_| Error::new("MENU_UNAVAILABLE", "Cannot create the application menu");
             let about = AboutMetadata {
                 name: Some(huda::APP_NAME.to_owned()),

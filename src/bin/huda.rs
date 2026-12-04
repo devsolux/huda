@@ -2,15 +2,15 @@
 //! All ordinary clients use private IPC rather than opening their own authority.
 use clap::{Parser, Subcommand, ValueEnum};
 use huda::answer::llm::{LocalHttpModel, LocalLlm, LocalModelConfig, UnavailableModel};
-use huda::error::{require, Error, Result};
+use huda::error::{Error, Result, require};
 use huda::mcp::clients;
-use huda::runtime::{auth, auth::OsSecrets, ipc::Client, Profile};
-use serde_json::{json, Value};
+use huda::runtime::{Profile, auth, auth::OsSecrets, ipc::Client};
+use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Parser)]

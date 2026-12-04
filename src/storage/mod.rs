@@ -1,7 +1,7 @@
 //! The only authoritative connection is retained by Store under the application mutex.
-use crate::error::{require, Error, Result};
-use crate::relation::{now_ms, Caller};
-use crate::runtime::{profile::Lease, Profile};
+use crate::error::{Error, Result, require};
+use crate::relation::{Caller, now_ms};
+use crate::runtime::{Profile, profile::Lease};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 

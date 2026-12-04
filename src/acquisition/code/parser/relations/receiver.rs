@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::helpers::MAX_SUBTREE_DEPTH;
-use super::{node_text, NamedChildAt};
+use super::{NamedChildAt, node_text};
 
 /// The receiver class of `call` for C++ and JS/TS, or None.
 pub(super) fn receiver_type(call: tree_sitter::Node, source: &str, family: &str) -> Option<String> {
@@ -228,63 +228,63 @@ fn collect_class_fields(
     if depth > MAX_SUBTREE_DEPTH * 4 {
         return;
     }
-    if matches!(node.kind(), "class_specifier" | "struct_specifier") {
-        if let (Some(body), Some(name)) = (
+    if matches!(node.kind(), "class_specifier" | "struct_specifier")
+        && let (Some(body), Some(name)) = (
             node.child_by_field_name("body"),
             node.child_by_field_name("name")
                 .and_then(|n| last_segment(n, source)),
-        ) {
-            let lines = (
-                node.start_position().row as u32 + 1,
-                node.end_position().row as u32 + 1,
-            );
-            for i in 0..body.named_child_count() {
-                let Some(decl) = body.named_child_at(i) else {
-                    continue;
-                };
-                let kind = decl.kind();
-                if !matches!(kind, "field_declaration" | "function_definition") {
-                    continue;
-                }
-                let Some(ty) = decl.child_by_field_name("type") else {
-                    continue;
-                };
-                let text = node_text(&ty, source);
-                let head = text.split(['<', ':']).next().unwrap_or(text).trim();
-                if is_template_parameter(node, head, source) {
-                    // A method returning a template parameter returns whatever
-                    // instantiates it: marked `name()`, a spelling no field has,
-                    // so a chain through it stays untyped.
-                    let mut cursor = decl.walk();
-                    for d in decl.children_by_field_name("declarator", &mut cursor) {
-                        if let Some(method) = method_declarator_name(d, source, 0) {
-                            out.push(CppField {
-                                class_name: name.clone(),
-                                class_lines: lines,
-                                field: format!("{method}()"),
-                                dot: None,
-                                arrow: None,
-                            });
-                        }
-                    }
-                    continue;
-                }
-                if kind != "field_declaration" {
-                    continue;
-                }
+        )
+    {
+        let lines = (
+            node.start_position().row as u32 + 1,
+            node.end_position().row as u32 + 1,
+        );
+        for i in 0..body.named_child_count() {
+            let Some(decl) = body.named_child_at(i) else {
+                continue;
+            };
+            let kind = decl.kind();
+            if !matches!(kind, "field_declaration" | "function_definition") {
+                continue;
+            }
+            let Some(ty) = decl.child_by_field_name("type") else {
+                continue;
+            };
+            let text = node_text(&ty, source);
+            let head = text.split(['<', ':']).next().unwrap_or(text).trim();
+            if is_template_parameter(node, head, source) {
+                // A method returning a template parameter returns whatever
+                // instantiates it: marked `name()`, a spelling no field has,
+                // so a chain through it stays untyped.
                 let mut cursor = decl.walk();
                 for d in decl.children_by_field_name("declarator", &mut cursor) {
-                    if let Some((field, pointer)) = field_declarator(d, source, false, 0) {
+                    if let Some(method) = method_declarator_name(d, source, 0) {
                         out.push(CppField {
                             class_name: name.clone(),
                             class_lines: lines,
-                            field,
-                            dot: (!pointer)
-                                .then(|| cpp_type_name(ty, source, false))
-                                .flatten(),
-                            arrow: cpp_type_name(ty, source, !pointer),
+                            field: format!("{method}()"),
+                            dot: None,
+                            arrow: None,
                         });
                     }
+                }
+                continue;
+            }
+            if kind != "field_declaration" {
+                continue;
+            }
+            let mut cursor = decl.walk();
+            for d in decl.children_by_field_name("declarator", &mut cursor) {
+                if let Some((field, pointer)) = field_declarator(d, source, false, 0) {
+                    out.push(CppField {
+                        class_name: name.clone(),
+                        class_lines: lines,
+                        field,
+                        dot: (!pointer)
+                            .then(|| cpp_type_name(ty, source, false))
+                            .flatten(),
+                        arrow: cpp_type_name(ty, source, !pointer),
+                    });
                 }
             }
         }
@@ -400,18 +400,18 @@ fn is_template_parameter(node: tree_sitter::Node, name: &str, source: &str) -> b
         let Some(n) = cur else {
             return false;
         };
-        if n.kind() == "template_declaration" {
-            if let Some(params) = n.child_by_field_name("parameters") {
-                let declares = (0..params.named_child_count())
-                    .filter_map(|i| params.named_child_at(i))
-                    .any(|p| {
-                        (0..p.named_child_count())
-                            .filter_map(|j| p.named_child_at(j))
-                            .any(|c| c.kind() == "type_identifier" && node_text(&c, source) == name)
-                    });
-                if declares {
-                    return true;
-                }
+        if n.kind() == "template_declaration"
+            && let Some(params) = n.child_by_field_name("parameters")
+        {
+            let declares = (0..params.named_child_count())
+                .filter_map(|i| params.named_child_at(i))
+                .any(|p| {
+                    (0..p.named_child_count())
+                        .filter_map(|j| p.named_child_at(j))
+                        .any(|c| c.kind() == "type_identifier" && node_text(&c, source) == name)
+                });
+            if declares {
+                return true;
             }
         }
         cur = n.parent();
@@ -517,10 +517,10 @@ fn collect_cpp_field_types<'a>(
     out: &mut Vec<Decl<'a>>,
 ) {
     for i in 0..body.named_child_count() {
-        if let Some(c) = body.named_child_at(i) {
-            if c.kind() == "field_declaration" {
-                declared_types(c, name, source, false, out);
-            }
+        if let Some(c) = body.named_child_at(i)
+            && c.kind() == "field_declaration"
+        {
+            declared_types(c, name, source, false, out);
         }
     }
 }
@@ -896,15 +896,14 @@ fn collect_assigned(
     if matches!(
         node.kind(),
         "assignment_expression" | "augmented_assignment_expression"
-    ) {
-        if let Some(l) = node.child_by_field_name("left") {
-            if node.kind() == "assignment_expression" && l.kind() == "identifier" {
-                out.entry(node_text(&l, source).to_string())
-                    .or_default()
-                    .push(constructed(node.child_by_field_name("right"), source));
-            } else {
-                untyped(l, source, out);
-            }
+    ) && let Some(l) = node.child_by_field_name("left")
+    {
+        if node.kind() == "assignment_expression" && l.kind() == "identifier" {
+            out.entry(node_text(&l, source).to_string())
+                .or_default()
+                .push(constructed(node.child_by_field_name("right"), source));
+        } else {
+            untyped(l, source, out);
         }
     }
     for i in 0..node.named_child_count() {

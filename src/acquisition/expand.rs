@@ -6,13 +6,13 @@ use super::{
     structured,
 };
 use crate::api::App;
-use crate::error::{require, Error, Result};
-use crate::relation::{self, now_ms, query::RelationContext, Caller};
-use crate::storage::{audit, tick, Store};
-use rusqlite::{params, OptionalExtension};
+use crate::error::{Error, Result, require};
+use crate::relation::{self, Caller, now_ms, query::RelationContext};
+use crate::storage::{Store, audit, tick};
+use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -139,11 +139,10 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        if let Some(prior) = prior {
-            if let Some(committed) = serde_json::from_str::<Value>(&prior)?.get("committed_sources")
-            {
-                report["committed_sources"] = committed.clone();
-            }
+        if let Some(prior) = prior
+            && let Some(committed) = serde_json::from_str::<Value>(&prior)?.get("committed_sources")
+        {
+            report["committed_sources"] = committed.clone();
         }
         self.conn.execute("UPDATE jobs SET state=?3,report_json=?4,version=version+1,updated_at=?5 WHERE job_id=?1 AND actor=?2 AND state IN ('queued','running')",params![id,caller.actor,state,serde_json::to_string(&report)?,now_ms()])?;
         Ok(())

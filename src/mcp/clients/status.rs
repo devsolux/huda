@@ -1,8 +1,8 @@
 //! What is listed for each client. Finding this out reads files and nothing else: no process
 //! starts, and nothing runs until someone asks for the list.
 use super::activity::{self, Activity};
-use super::catalog::{ClientId, Entry, Folders, Format, Method, Place, CATALOG, MCP_SERVERS};
-use super::{json_config, safe_write, snippet_for, toml_config, Server, ServerEntry, SERVER_NAME};
+use super::catalog::{CATALOG, ClientId, Entry, Folders, Format, MCP_SERVERS, Method, Place};
+use super::{SERVER_NAME, Server, ServerEntry, json_config, safe_write, snippet_for, toml_config};
 use crate::error::Error;
 use crate::runtime::Profile;
 use serde::Serialize;

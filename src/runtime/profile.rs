@@ -1,5 +1,5 @@
 //! Fixed profile paths and OS-held leases. The lease inode is never unlinked.
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 

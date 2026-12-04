@@ -355,7 +355,8 @@ fn settings_say_what_huda_is_under_its_one_name() {
         &format!("Version {} · {}", huda::VERSION, huda::APP_ID),
     );
     assert!(about < name && name < description && description < version);
-    assert!(tree
-        .iter()
-        .all(|node| !node.name.contains("huda-desktop") && !node.name.contains("huda-app")));
+    assert!(
+        tree.iter()
+            .all(|node| !node.name.contains("huda-desktop") && !node.name.contains("huda-app"))
+    );
 }

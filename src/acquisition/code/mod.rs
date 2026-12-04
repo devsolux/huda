@@ -2,7 +2,7 @@
 pub mod parser;
 pub mod semantics;
 use crate::acquisition::admission::{ExtractedData, StructuredAssertion};
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use crate::relation::*;
 use std::collections::BTreeMap;
 pub const SUPPORTED_LANGUAGES: &[&str] = &[
@@ -181,10 +181,11 @@ mod tests {
     fn syntax_is_an_ordinary_relation() {
         let data = extract("fn f() {}", "rust", "src/main.rs", "code-test").unwrap();
         assert!(!data.assertions.is_empty());
-        assert!(data
-            .assertions
-            .iter()
-            .all(|a| a.relation.relation_type == "code:DEFINED_IN@1" && a.evidence.is_empty()));
+        assert!(
+            data.assertions
+                .iter()
+                .all(|a| a.relation.relation_type == "code:DEFINED_IN@1" && a.evidence.is_empty())
+        );
     }
     #[test]
     fn one_oversized_symbol_does_not_refuse_its_file() {

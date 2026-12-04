@@ -1,11 +1,11 @@
 //! A client's servers in a JSON file. The text is edited in place, so comments, order,
 //! indentation and line endings around this one entry stay as the user wrote them.
 use super::catalog::JsonShape;
-use super::{invalid_config, split_bom, ServerEntry};
+use super::{ServerEntry, invalid_config, split_bom};
 use crate::error::Result;
-use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use jsonc_parser::ParseOptions;
-use serde_json::{json, Map, Value};
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
+use serde_json::{Map, Value, json};
 
 /// Comments and trailing commas are common in these files. The other loose forms are mistakes a
 /// client would refuse, so they count as a broken file.

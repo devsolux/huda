@@ -2,7 +2,7 @@
 //! callee-name extraction across multiple call-expression shapes,
 //! depth-bounded string-literal lookup inside an arbitrary subtree.
 
-use super::super::{node_text, NamedChildAt};
+use super::super::{NamedChildAt, node_text};
 
 pub(super) const MAX_SUBTREE_DEPTH: usize = 32;
 
@@ -118,22 +118,19 @@ pub(crate) fn extract_callee(
         // its resolution path is unchanged (only `identifier.method()` is newly
         // routed through the receiver-aware branch, which falls back to the
         // identical default resolution when the receiver is not a namespace).
-        if matches!(language, "javascript" | "typescript" | "tsx") {
-            if let Some(function) = node.child_by_field_name("function") {
-                if function.kind() == "member_expression" {
-                    if let (Some(obj), Some(prop)) = (
-                        function.child_by_field_name("object"),
-                        function.child_by_field_name("property"),
-                    ) {
-                        if obj.kind() == "identifier" {
-                            let name = node_text(&prop, source).to_string();
-                            if !name.is_empty() {
-                                let recv = node_text(&obj, source).to_string();
-                                return Some((name, CalleeQualifier::Receiver(recv)));
-                            }
-                        }
-                    }
-                }
+        if matches!(language, "javascript" | "typescript" | "tsx")
+            && let Some(function) = node.child_by_field_name("function")
+            && function.kind() == "member_expression"
+            && let (Some(obj), Some(prop)) = (
+                function.child_by_field_name("object"),
+                function.child_by_field_name("property"),
+            )
+            && obj.kind() == "identifier"
+        {
+            let name = node_text(&prop, source).to_string();
+            if !name.is_empty() {
+                let recv = node_text(&obj, source).to_string();
+                return Some((name, CalleeQualifier::Receiver(recv)));
             }
         }
         return extract_callee_name(node, source).map(|n| (n, CalleeQualifier::Bare));
@@ -206,10 +203,10 @@ fn collect_scoped_path_segments(node: &tree_sitter::Node, source: &str, out: &mu
             if let Some(ty) = inner.child_by_field_name("type") {
                 collect_scoped_path_segments(&ty, source, out);
             }
-            if out.len() == before {
-                if let Some(alias) = inner.child_by_field_name("alias") {
-                    collect_scoped_path_segments(&alias, source, out);
-                }
+            if out.len() == before
+                && let Some(alias) = inner.child_by_field_name("alias")
+            {
+                collect_scoped_path_segments(&alias, source, out);
             }
         }
         _ => {}
@@ -318,10 +315,10 @@ fn extract_string_from_subtree_inner(
         return None;
     }
     for i in 0..node.child_count() {
-        if let Some(child) = node.child(i) {
-            if let Some(s) = extract_string_from_subtree_inner(&child, source, depth + 1) {
-                return Some(s);
-            }
+        if let Some(child) = node.child(i)
+            && let Some(s) = extract_string_from_subtree_inner(&child, source, depth + 1)
+        {
+            return Some(s);
         }
     }
     None

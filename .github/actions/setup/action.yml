@@ -1,6 +1,6 @@
 # One place for what every job that compiles needs: the Rust version pinned in
-# rust-toolchain.toml (no action chooses it), the Python the repository scripts run on, and
-# the system libraries the Linux desktop build links.
+# rust-toolchain.toml (no action chooses it), the Python in .python-version that the
+# repository scripts run on, and the system libraries the Linux desktop build links.
 name: Setup
 description: The pinned Rust toolchain, Python and the native libraries the build links.
 runs:
@@ -8,7 +8,7 @@ runs:
   steps:
     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
-        python-version: '3.15.2'
+        python-version-file: .python-version
 
     - name: Rust toolchain from rust-toolchain.toml
       shell: bash

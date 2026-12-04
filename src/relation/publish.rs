@@ -2,9 +2,9 @@
 use super::model::*;
 use super::registry::{load_type, normalize_relation};
 use crate::acquisition::admission::*;
-use crate::error::{require, Error, Result};
-use crate::storage::{audit, recheck, tick, Store};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::error::{Error, Result, require};
+use crate::storage::{Store, audit, recheck, tick};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeSet;
 
 impl Store {
@@ -112,7 +112,11 @@ impl Store {
         let tx = self.begin(caller, request.expected_policy_epoch)?;
         let row:Option<(String,String,String,u64,String)>=tx.query_row("SELECT relation_id,actor,scope,current_version,coalesce(source_key,'') FROM relation_assertions WHERE assertion_id=?1 AND actor=?2 AND scope IN(SELECT value FROM json_each(?3))",params![request.assertion_id,caller.actor,serde_json::to_string(&caller.read_scopes)?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
         let (relation_id, actor, scope, version, source) = row.ok_or_else(Error::not_found)?;
-        require(caller.write(&scope) && actor==caller.actor && source.is_empty(),"PERMISSION_DENIED","Only the actor can withdraw this direct assertion; imported assertions use source lifecycle")?;
+        require(
+            caller.write(&scope) && actor == caller.actor && source.is_empty(),
+            "PERMISSION_DENIED",
+            "Only the actor can withdraw this direct assertion; imported assertions use source lifecycle",
+        )?;
         require(
             version == request.expected_version,
             "VERSION_CONFLICT",

@@ -1,8 +1,8 @@
 use super::lang_config::LanguageConfig;
 use super::languages::get_language;
-use super::{node_text, NamedChildAt};
-use crate::acquisition::code::semantics::{max_code_content_len, parse_timeout_ms, MAX_AST_DEPTH};
-use anyhow::{anyhow, Result};
+use super::{NamedChildAt, node_text};
+use crate::acquisition::code::semantics::{MAX_AST_DEPTH, max_code_content_len, parse_timeout_ms};
+use anyhow::{Result, anyhow};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -507,7 +507,8 @@ fn has_test_attribute(node: &tree_sitter::Node, source: &str) -> bool {
 /// container is then test code, not just the item after the attribute.
 fn inner_cfg_requires_test(container: &tree_sitter::Node, source: &str) -> bool {
     let mut cursor = container.walk();
-    let found = container
+
+    container
         .named_children(&mut cursor)
         .take_while(|c| {
             matches!(
@@ -516,17 +517,15 @@ fn inner_cfg_requires_test(container: &tree_sitter::Node, source: &str) -> bool 
             )
         })
         .filter(|c| c.kind() == "inner_attribute_item")
-        .any(|item| attribute_of(&item).is_some_and(|a| cfg_attribute_requires_test(&a, source)));
-    found
+        .any(|item| attribute_of(&item).is_some_and(|a| cfg_attribute_requires_test(&a, source)))
 }
 
 /// The `attribute` inside a `#[…]` or `#![…]` item.
 fn attribute_of<'t>(item: &tree_sitter::Node<'t>) -> Option<tree_sitter::Node<'t>> {
     let mut cursor = item.walk();
-    let attr = item
-        .named_children(&mut cursor)
-        .find(|c| c.kind() == "attribute");
-    attr
+
+    item.named_children(&mut cursor)
+        .find(|c| c.kind() == "attribute")
 }
 
 /// Whether `node`'s own body — the `{ … }` of an impl, trait, function, extern
@@ -542,7 +541,7 @@ fn body_inner_cfg_requires_test(node: &tree_sitter::Node, source: &str) -> bool 
 /// An identifier as the compiler compares it: `r#test` is `test`.
 fn unraw(ident: &str) -> &str {
     let ident = ident.trim();
-    ident.strip_prefix("r#").unwrap_or(ident)
+    ident.trim_prefix("r#")
 }
 
 /// An attribute's path (`cfg`, `tokio::test`), whitespace and all.
@@ -686,48 +685,47 @@ fn extract_nodes(
     if matches!(config.name, "javascript" | "typescript" | "tsx")
         && kind == "call_expression"
         && !in_test_context
+        && let Some(fn_node) = node.child_by_field_name("function")
     {
-        if let Some(fn_node) = node.child_by_field_name("function") {
-            let fn_text = node_text(&fn_node, source);
-            // Match bare names and member forms like `describe.only`, `it.skip`, `test.each`.
-            let head = fn_text.split('.').next().unwrap_or(fn_text);
-            let is_test_block = matches!(
-                head,
-                "describe"
-                    | "it"
-                    | "test"
-                    | "suite"
-                    | "context"
-                    | "beforeEach"
-                    | "beforeAll"
-                    | "afterEach"
-                    | "afterAll"
-                    | "before"
-                    | "after"
-                    | "fdescribe"
-                    | "xdescribe"
-                    | "fit"
-                    | "xit"
-            );
-            if is_test_block {
-                if let Some(args) = node.child_by_field_name("arguments") {
-                    for i in 0..args.named_child_count() {
-                        if let Some(child) = args.named_child_at(i) {
-                            extract_nodes(
-                                child,
-                                source,
-                                language,
-                                config,
-                                parent_class,
-                                results,
-                                depth + 1,
-                                true,
-                            );
-                        }
+        let fn_text = node_text(&fn_node, source);
+        // Match bare names and member forms like `describe.only`, `it.skip`, `test.each`.
+        let head = fn_text.split('.').next().unwrap_or(fn_text);
+        let is_test_block = matches!(
+            head,
+            "describe"
+                | "it"
+                | "test"
+                | "suite"
+                | "context"
+                | "beforeEach"
+                | "beforeAll"
+                | "afterEach"
+                | "afterAll"
+                | "before"
+                | "after"
+                | "fdescribe"
+                | "xdescribe"
+                | "fit"
+                | "xit"
+        );
+        if is_test_block {
+            if let Some(args) = node.child_by_field_name("arguments") {
+                for i in 0..args.named_child_count() {
+                    if let Some(child) = args.named_child_at(i) {
+                        extract_nodes(
+                            child,
+                            source,
+                            language,
+                            config,
+                            parent_class,
+                            results,
+                            depth + 1,
+                            true,
+                        );
                     }
                 }
-                return;
             }
+            return;
         }
     }
 
@@ -749,10 +747,10 @@ fn extract_nodes(
             if let Some(mut parsed) = extract_function_node(&node, source, "function", parent_class)
             {
                 parsed.is_test = node_is_test;
-                if matches!(config.name, "javascript" | "typescript" | "tsx") {
-                    if let Some(q) = js_returned_member(&node, &parsed.name, source) {
-                        parsed.qualified_name = Some(q);
-                    }
+                if matches!(config.name, "javascript" | "typescript" | "tsx")
+                    && let Some(q) = js_returned_member(&node, &parsed.name, source)
+                {
+                    parsed.qualified_name = Some(q);
                 }
                 results.push(parsed);
             } else if let Some(name) = super::route_handler_name(&node, source) {
@@ -857,10 +855,10 @@ fn extract_nodes(
         "lexical_declaration" | "variable_declaration" => {
             for mut parsed in extract_named_arrows(&node, source) {
                 parsed.is_test = node_is_test;
-                if parsed.node_type == "function" {
-                    if let Some(q) = js_returned_member(&node, &parsed.name, source) {
-                        parsed.qualified_name = Some(q);
-                    }
+                if parsed.node_type == "function"
+                    && let Some(q) = js_returned_member(&node, &parsed.name, source)
+                {
+                    parsed.qualified_name = Some(q);
                 }
                 results.push(parsed);
             }
@@ -1239,34 +1237,32 @@ fn extract_nodes(
         // Go type declarations (struct, interface)
         "type_declaration" => {
             for i in 0..node.named_child_count() {
-                if let Some(child) = node.named_child_at(i) {
-                    if child.kind() == "type_spec" {
-                        if let Some(name) = get_child_by_field(&child, "name", source) {
-                            let node_type = if child.named_child_count() > 1 {
-                                match child.named_child(1).map(|c| c.kind()) {
-                                    Some("struct_type") => "struct",
-                                    Some("interface_type") => "interface",
-                                    _ => "type",
-                                }
-                            } else {
-                                "type"
-                            };
-                            results.push(ParsedNode {
-                                node_type: node_type.into(),
-                                name: name.clone(),
-                                qualified_name: Some(name),
-                                start_line: child.start_position().row as u32 + 1,
-                                end_line: child.end_position().row as u32 + 1,
-                                code_content: truncate_code_content(node_text(&child, source))
-                                    .into_owned(),
-                                signature: None,
-                                doc_comment: get_preceding_comment(&child, source),
-                                return_type: None,
-                                param_types: None,
-                                is_test: node_is_test,
-                            });
+                if let Some(child) = node.named_child_at(i)
+                    && child.kind() == "type_spec"
+                    && let Some(name) = get_child_by_field(&child, "name", source)
+                {
+                    let node_type = if child.named_child_count() > 1 {
+                        match child.named_child(1).map(|c| c.kind()) {
+                            Some("struct_type") => "struct",
+                            Some("interface_type") => "interface",
+                            _ => "type",
                         }
-                    }
+                    } else {
+                        "type"
+                    };
+                    results.push(ParsedNode {
+                        node_type: node_type.into(),
+                        name: name.clone(),
+                        qualified_name: Some(name),
+                        start_line: child.start_position().row as u32 + 1,
+                        end_line: child.end_position().row as u32 + 1,
+                        code_content: truncate_code_content(node_text(&child, source)).into_owned(),
+                        signature: None,
+                        doc_comment: get_preceding_comment(&child, source),
+                        return_type: None,
+                        param_types: None,
+                        is_test: node_is_test,
+                    });
                 }
             }
         }
@@ -1675,7 +1671,8 @@ fn python_overload_stub(node: &tree_sitter::Node, source: &str) -> bool {
 /// [`python_overload_stub`]).
 fn python_overload_decorated(wrapper: &tree_sitter::Node, source: &str) -> bool {
     let mut cursor = wrapper.walk();
-    let found = wrapper
+
+    wrapper
         .named_children(&mut cursor)
         .filter(|c| c.kind() == "decorator")
         .any(|d| {
@@ -1683,8 +1680,7 @@ fn python_overload_decorated(wrapper: &tree_sitter::Node, source: &str) -> bool 
                 let text = node_text(&e, source);
                 text == "overload" || text.ends_with(".overload")
             })
-        });
-    found
+        })
 }
 
 /// The owner type of a Go method, from its receiver: `func (s *Server) Start()`
@@ -1710,11 +1706,7 @@ fn go_receiver_type(node: &tree_sitter::Node, source: &str) -> Option<String> {
         .unwrap_or("")
         .trim()
         .to_string();
-    if base.is_empty() {
-        None
-    } else {
-        Some(base)
-    }
+    if base.is_empty() { None } else { Some(base) }
 }
 
 /// The type parameter a Rust `impl` is a blanket impl over: its self type is,
@@ -1766,10 +1758,10 @@ fn mark_rust_blanket_methods(
         })
         .collect();
     for n in nodes {
-        if items.contains(&(n.start_line, n.name.as_str())) {
-            if let Some(sig) = n.signature.as_mut() {
-                *sig = format!("<{param}> {sig}");
-            }
+        if items.contains(&(n.start_line, n.name.as_str()))
+            && let Some(sig) = n.signature.as_mut()
+        {
+            *sig = format!("<{param}> {sig}");
         }
     }
 }
@@ -2095,7 +2087,7 @@ fn extract_c_signature_info(node: &tree_sitter::Node, source: &str) -> Signature
                 signature: None,
                 return_type: None,
                 param_types: None,
-            }
+            };
         }
     };
     let params = declarator
@@ -2196,10 +2188,10 @@ fn extract_declarator_name_inner(
     }
     // Might be a pointer_declarator wrapping a function_declarator
     for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child_at(i) {
-            if let Some(name) = extract_declarator_name_inner(&child, source, depth + 1) {
-                return Some(name);
-            }
+        if let Some(child) = node.named_child_at(i)
+            && let Some(name) = extract_declarator_name_inner(&child, source, depth + 1)
+        {
+            return Some(name);
         }
     }
     None

@@ -1,5 +1,5 @@
 //! The rows and changes of real catalog entries, on folders below a temporary home.
-use super::catalog::{self, Place, CATALOG};
+use super::catalog::{self, CATALOG, Place};
 use super::*;
 use std::fs;
 

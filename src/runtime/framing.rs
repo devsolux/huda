@@ -1,5 +1,5 @@
 //! Bounded newline-delimited UTF-8 JSON. No unbounded read_line allocation.
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use serde_json::Value;
 use std::io::{BufRead, Write};
 pub fn read_frame(reader: &mut impl BufRead, limit: usize) -> Result<Option<Vec<u8>>> {

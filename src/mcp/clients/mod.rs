@@ -13,16 +13,16 @@ mod status;
 mod toml_config;
 mod vendor_cli;
 
-use crate::error::{require, Error, Result};
-use crate::runtime::{helper, Profile};
-use catalog::{entry as catalog_entry, Entry, Folders, Format, Method, MCP_SERVERS};
+use crate::error::{Error, Result, require};
+use crate::runtime::{Profile, helper};
+use catalog::{Entry, Folders, Format, MCP_SERVERS, Method, entry as catalog_entry};
 use serde::Serialize;
-use status::{entry_state, EntryState};
+use status::{EntryState, entry_state};
 use std::path::{Path, PathBuf};
 
 pub use activity::{Activity, Observer};
 pub use catalog::ClientId;
-pub use status::{status, ClientState, ClientStatus};
+pub use status::{ClientState, ClientStatus, status};
 
 /// The name clients show for this server.
 const SERVER_NAME: &str = "Huda";

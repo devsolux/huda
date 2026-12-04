@@ -1,6 +1,6 @@
 //! Structured interpretation lives here, not in the network adapter or expansion controller.
 use super::admission::{Capture, ExtractedData, StructuredAssertion};
-use super::providers::{wikimedia::external_id, PropertyMetadata};
+use super::providers::{PropertyMetadata, wikimedia::external_id};
 use crate::error::{Error, Result};
 use crate::relation::*;
 use serde_json::Value;

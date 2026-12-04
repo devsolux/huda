@@ -4,13 +4,13 @@
 use crate::acquisition::admission::{Capture, ExtractedData, SourceBatch};
 use crate::acquisition::expand::JobView;
 use crate::api::App;
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use crate::relation::*;
-use crate::storage::{audit, tick, Store};
-use rusqlite::{params, OptionalExtension};
+use crate::storage::{Store, audit, tick};
+use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -388,7 +388,10 @@ fn capture_process(
     _config: &BridgeConfig,
     _epoch: u64,
 ) -> Result<Value> {
-    Err(Error::new("UNSUPPORTED_PLATFORM","A qualified native subprocess sandbox is required for Bridge capture; no unsandboxed fallback"))
+    Err(Error::new(
+        "UNSUPPORTED_PLATFORM",
+        "A qualified native subprocess sandbox is required for Bridge capture; no unsandboxed fallback",
+    ))
 }
 #[cfg(target_os = "linux")]
 fn capture_process(app: &App, caller: &Caller, config: &BridgeConfig, epoch: u64) -> Result<Value> {
@@ -599,7 +602,7 @@ fn capture_process(app: &App, caller: &Caller, config: &BridgeConfig, epoch: u64
                     return Err(Error::new(
                         "SOURCE_FAILED",
                         "MCP process closed before completing the read",
-                    ))
+                    ));
                 }
             }
         }

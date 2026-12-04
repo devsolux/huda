@@ -5,7 +5,6 @@ Package tests deliberately use minimal synthetic executable HEADER fixtures in a
 new temporary directory. They test layout/identity/architecture rejection, never
 claim these fixtures are compiled programs or real installable release artifacts.
 """
-from __future__ import annotations
 
 import hashlib
 import json
@@ -176,8 +175,8 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertNotIn("desktop", data["features"]["default"])
         self.assertTrue(data["dependencies"]["auto-launch"]["optional"])
         self.assertTrue(data["dependencies"]["tray-icon"]["optional"])
-        self.assertEqual(data["dependencies"]["auto-launch"]["version"], "=0.6.0")
-        self.assertEqual(data["dependencies"]["tray-icon"]["version"], "=0.26.1")
+        self.assertEqual(data["dependencies"]["auto-launch"]["version"], "=0.6.1")
+        self.assertEqual(data["dependencies"]["tray-icon"]["version"], "=0.28.0")
 
     def test_dev_help_has_no_native_prerequisite_side_effect(self):
         bash = shutil.which("bash")
@@ -249,9 +248,9 @@ class PackageLayoutTests(unittest.TestCase):
             (debug / name).write_bytes(binary_fixture(target))
         sibling = debug / "keep-me"
         sibling.write_text("other build output", encoding="utf-8")
-        first = package.dev_app(target, self.root, sign=False)
+        first = package.dev_app(target, self.root, sign=False, target_dir=self.root / "target")
         (first / "Contents/stale").write_text("from an earlier run", encoding="utf-8")
-        app = package.dev_app(target, self.root, sign=False)
+        app = package.dev_app(target, self.root, sign=False, target_dir=self.root / "target")
         self.assertEqual(app, debug / "Huda.app")
         with (app / "Contents/Info.plist").open("rb") as stream:
             info = plistlib.load(stream)

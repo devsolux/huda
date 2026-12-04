@@ -1,8 +1,8 @@
 //! The `[mcp_servers.<name>]` table of a TOML configuration. The document is edited in place, so
 //! comments and order around this one table stay as the user wrote them.
-use super::{invalid_config, split_bom, ServerEntry};
+use super::{ServerEntry, invalid_config, split_bom};
 use crate::error::Result;
-use toml_edit::{value, Array, DocumentMut, Item, Table};
+use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 const SERVERS: &str = "mcp_servers";
 
@@ -19,11 +19,7 @@ fn fill(table: &mut Table, entry: &ServerEntry) {
 }
 
 fn line_ending(text: &str) -> &'static str {
-    if text.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    }
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
 /// The editor writes `\n`, so a Windows file gets its own line ending back.

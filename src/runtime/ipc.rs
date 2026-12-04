@@ -1,14 +1,14 @@
 //! A private, peer-authorized transport around the same App. No client opens SQLite.
-use super::{auth::OsSecrets, framing, Profile};
+use super::{Profile, auth::OsSecrets, framing};
 use crate::api::App;
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use crate::relation::{identifier, now_ms, random_id};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::BufReader;
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 struct DeadlineReader<'a> {
@@ -142,7 +142,10 @@ impl Client {
         match result {
             Err(error) if error.code == "AUTH_REQUIRED" => Err(Error::new(
                 "AUTH_REQUIRED",
-                &format!("This profile does not accept the {} credential in the OS secret store. If its access was revoked, ask the profile owner; otherwise restore access with huda credentials restore, or with Restore Access in the desktop", self.actor),
+                &format!(
+                    "This profile does not accept the {} credential in the OS secret store. If its access was revoked, ask the profile owner; otherwise restore access with huda credentials restore, or with Restore Access in the desktop",
+                    self.actor
+                ),
             )),
             other => other,
         }
@@ -151,10 +154,10 @@ impl Client {
     fn token(&self) -> Result<(String, bool)> {
         let key = self.key();
         let mut slot = self.slot();
-        if let Some((held, token)) = slot.as_ref() {
-            if *held == key {
-                return Ok((token.clone(), true));
-            }
+        if let Some((held, token)) = slot.as_ref()
+            && *held == key
+        {
+            return Ok((token.clone(), true));
         }
         let token = OsSecrets::get(&self.profile, &self.actor)?;
         *slot = Some((key, token.clone()));
@@ -337,13 +340,9 @@ pub fn serve_announced(
                 std::thread::spawn(move || {
                     // Release the slot even if the handler panics; leaked slots would refuse
                     // every client and keep the Core from retiring when idle.
-                    struct Slot(Arc<AtomicUsize>);
-                    impl Drop for Slot {
-                        fn drop(&mut self) {
-                            self.0.fetch_sub(1, Ordering::AcqRel);
-                        }
-                    }
-                    let _slot = Slot(clients);
+                    let _slot = std::mem::DropGuard::new(clients, |clients| {
+                        clients.fetch_sub(1, Ordering::AcqRel);
+                    });
                     let _ = handle(app, stream);
                 });
             }
@@ -553,10 +552,11 @@ mod serve_tests {
             std::thread::spawn(move || {
                 let mut unsafe_seen = 0;
                 while !done.load(Ordering::Acquire) {
-                    if let Ok(meta) = std::fs::symlink_metadata(&socket) {
-                        if meta.file_type().is_socket() && meta.permissions().mode() & 0o077 != 0 {
-                            unsafe_seen += 1;
-                        }
+                    if let Ok(meta) = std::fs::symlink_metadata(&socket)
+                        && meta.file_type().is_socket()
+                        && meta.permissions().mode() & 0o077 != 0
+                    {
+                        unsafe_seen += 1;
                     }
                 }
                 unsafe_seen
@@ -657,9 +657,11 @@ mod serve_tests {
             .collect();
         for worker in workers {
             let response = worker.join().unwrap();
-            assert!(response["result"]
-                .as_array()
-                .is_some_and(|types| !types.is_empty()));
+            assert!(
+                response["result"]
+                    .as_array()
+                    .is_some_and(|types| !types.is_empty())
+            );
         }
 
         shutdown.store(true, Ordering::Release);
@@ -670,7 +672,7 @@ mod serve_tests {
 
     #[test]
     fn a_client_reads_its_credential_once_and_follows_a_rotation() {
-        use crate::runtime::auth::{memory, rotate_credential, OsSecrets};
+        use crate::runtime::auth::{OsSecrets, memory, rotate_credential};
         let temporary = tempfile::tempdir().unwrap();
         let profile = Profile::new(temporary.path().join("profile")).unwrap();
         let mut store = Store::open(profile.clone()).unwrap();

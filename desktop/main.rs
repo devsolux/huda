@@ -11,13 +11,14 @@ mod widgets;
 use clap::Parser;
 use eframe::egui;
 use huda::runtime::{
-    ipc::{Client, Credential},
     Profile,
+    ipc::{Client, Credential},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::{
+    Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
+    mpsc,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,14 +144,34 @@ impl Desktop {
         Self {
             clients: clients::Panel::new(profile.clone(), context.clone()),
             client: Client::new(profile, "owner", true),
-            tab: Tab::Space, operation: "explore_relations".into(), draft: "{}".into(),
-            question: String::new(), language: "en".into(), expansion: "off".into(),
-            results: results::Results::new(format!("{} {} is a desktop source candidate. No source scans, model downloads or provider requests occur on launch.", huda::APP_NAME, huda::VERSION)),
-            pending: None, cancellation: Arc::new(AtomicBool::new(false)), confirm_mutation: false, pending_setup: None, pending_expansion: false,
-            needs_restore: false, tray: None, _app_menu: None, shell_started: false, background_requested: background,
-            keep_running: background, quitting: false, startup_state: None,
-            startup_pending: None, shell_status: "Login registration has not been checked".into(),
-            activation_failed: false, context,
+            tab: Tab::Space,
+            operation: "explore_relations".into(),
+            draft: "{}".into(),
+            question: String::new(),
+            language: "en".into(),
+            expansion: "off".into(),
+            results: results::Results::new(format!(
+                "{} {} is a desktop source candidate. No source scans, model downloads or provider requests occur on launch.",
+                huda::APP_NAME,
+                huda::VERSION
+            )),
+            pending: None,
+            cancellation: Arc::new(AtomicBool::new(false)),
+            confirm_mutation: false,
+            pending_setup: None,
+            pending_expansion: false,
+            needs_restore: false,
+            tray: None,
+            _app_menu: None,
+            shell_started: false,
+            background_requested: background,
+            keep_running: background,
+            quitting: false,
+            startup_state: None,
+            startup_pending: None,
+            shell_status: "Login registration has not been checked".into(),
+            activation_failed: false,
+            context,
             _instance: instance,
         }
     }
@@ -354,8 +375,12 @@ impl Setup {
     }
     fn detail(self) -> &'static str {
         match self {
-            Self::Initialize => "Creates a private local profile and its credentials in the OS secret store. Nothing is sent anywhere.",
-            Self::Restore => "Issues a new credential where one is missing or no longer accepted, and keeps every one that still works. Relations and history do not change.",
+            Self::Initialize => {
+                "Creates a private local profile and its credentials in the OS secret store. Nothing is sent anywhere."
+            }
+            Self::Restore => {
+                "Issues a new credential where one is missing or no longer accepted, and keeps every one that still works. Relations and history do not change."
+            }
         }
     }
     fn action(self) -> &'static str {

@@ -1,4 +1,4 @@
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,7 +120,7 @@ impl Literal {
 }
 fn validate_decimal(s: &str) -> Result<()> {
     // One canonical spelling: no exponent, leading plus/zeros, negative zero or trailing fractional zeros.
-    let unsigned = s.strip_prefix('-').unwrap_or(s);
+    let unsigned = s.trim_prefix('-');
     let parts: Vec<_> = unsigned.split('.').collect();
     let valid = s.len() <= 96
         && !unsigned.is_empty()

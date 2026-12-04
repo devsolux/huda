@@ -42,11 +42,15 @@ command -v xcrun >/dev/null 2>&1 || fail 'Install Apple Command Line Tools expli
 xcrun --find clang >/dev/null
 xcrun --sdk macosx --show-sdk-path >/dev/null
 [ -z "${CI:-}" ] || fail 'dev.sh is for local development; CI runs cargo directly.'
-command -v python3 >/dev/null 2>&1 || fail 'Python 3.11 or newer is required.'
-python3 -c 'import sys; assert sys.version_info >= (3,11), "Python >=3.11 required"'
+# The Python of .python-version (the release uses it) when installed, else python3, never older
+# than 3.13. make gets the same one.
+PYTHON="python$(cut -d. -f1-2 .python-version)"
+command -v "$PYTHON" >/dev/null 2>&1 || PYTHON=python3
+command -v "$PYTHON" >/dev/null 2>&1 || fail 'Python 3.13 or newer is required (.python-version).'
+"$PYTHON" -c 'import sys; assert sys.version_info >= (3,13), "Python >=3.13 required (.python-version)"'
 command -v rustup >/dev/null 2>&1 || fail 'Install native rustup explicitly; this script never downloads a toolchain implicitly.'
 command -v make >/dev/null 2>&1 || fail 'make is required; it runs the checks (Apple Command Line Tools ship it).'
-TOOLCHAIN="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml","rb"))["toolchain"]["channel"])')"
+TOOLCHAIN="$("$PYTHON" -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml","rb"))["toolchain"]["channel"])')"
 # Use an explicit installed toolchain to avoid rustup shims silently installing one.
 # grep reads to EOF here: `grep -q` after a pipe can SIGPIPE the producer under pipefail.
 rustup toolchain list | grep -E "^${TOOLCHAIN}-aarch64-apple-darwin([[:space:]]|$)" >/dev/null ||
@@ -67,7 +71,7 @@ done
 export MACOSX_DEPLOYMENT_TARGET=13.0
 # Preserve portable M-series output; no target-cpu=native or global CFLAGS changes.
 if [ "$COMMAND" = doctor ]; then
-  rustc --version; cargo --version; python3 --version
+  rustc --version; cargo --version; "$PYTHON" --version
   printf 'Native arm64 prerequisites found. Lockfile: '
   if [ -f Cargo.lock ]; then echo present; else echo 'missing (run ./dev.sh lock explicitly)'; fi
   # Not needed to build; the git hooks, `make security` and `make github-push` need them.
@@ -92,7 +96,7 @@ fi
 if [ "$COMMAND" = fmt ]; then cargo fmt --all; exit 0; fi
 [ -f Cargo.lock ] || fail 'Cargo.lock is absent. Run ./dev.sh lock, review it, then retry.'
 # The pinned toolchain is first on PATH (above), so make's cargo is the pinned one.
-checks() { make --no-print-directory "$1" CARGO=cargo PYTHON=python3 CARGO_TARGET="$TARGET"; }
+checks() { make --no-print-directory "$1" CARGO=cargo PYTHON="$PYTHON" CARGO_TARGET="$TARGET"; }
 check() { checks lint; }
 test_project() { checks test; }
 build() { cargo build --locked --release --target "$TARGET" --features "$FEATURES" --bins; }
@@ -104,9 +108,9 @@ case "$COMMAND" in
   # A bare executable is named after its file on macOS and has no identifier, so the debug build
   # runs from a development Huda.app with the same name and identifier as the packaged app.
   run) cargo build --locked --target "$TARGET" --features "$FEATURES" --bins
-    app="$(python3 scripts/package_desktop.py --target "$TARGET" --format dev-app)"
+    app="$("$PYTHON" scripts/package_desktop.py --target "$TARGET" --format dev-app)"
     exec "$app/Contents/MacOS/huda-desktop";;
-  bundle) build; python3 scripts/package_desktop.py --target "$TARGET" --format app;;
-  dmg) build; python3 scripts/package_desktop.py --target "$TARGET" --format all;;
-  all) check; test_project; build; python3 scripts/package_desktop.py --target "$TARGET" --format all;;
+  bundle) build; "$PYTHON" scripts/package_desktop.py --target "$TARGET" --format app;;
+  dmg) build; "$PYTHON" scripts/package_desktop.py --target "$TARGET" --format all;;
+  all) check; test_project; build; "$PYTHON" scripts/package_desktop.py --target "$TARGET" --format all;;
 esac

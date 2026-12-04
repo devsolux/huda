@@ -1,10 +1,10 @@
 //! Fixed provider capabilities. Egress, registration and admission are separate permissions.
 pub mod wikimedia;
 use crate::acquisition::admission::{SourceBatch, SourcePolicy};
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use crate::relation::*;
-use crate::storage::{audit, read_epochs, recheck, tick, Store};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::storage::{Store, audit, read_epochs, recheck, tick};
+use rusqlite::{Connection, OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -392,5 +392,26 @@ fn provider_type(metadata: &PropertyMetadata) -> RelationType {
             ordered: false,
         }
     };
-    RelationType { name:format!("wikidata:{}", metadata.pid),version:1,description:format!("Wikidata {}: {}. Restricted mapping v1; metadata revision {}; SHA-256 {}. No core mapping or inferred inverse/transitivity.",metadata.pid,metadata.label,metadata.revision,metadata.sha256),roles:BTreeMap::from([("subject".into(),subject),("value".into(),value)]),qualifiers:BTreeMap::new(),traversals:if metadata.datatype=="wikibase-item" {vec![Traversal{from_role:"subject".into(),to_role:"value".into(),bidirectional:false}]}else{Vec::new()},allow_conditions:false,allow_negation:false,allow_valid_time:false }
+    RelationType {
+        name: format!("wikidata:{}", metadata.pid),
+        version: 1,
+        description: format!(
+            "Wikidata {}: {}. Restricted mapping v1; metadata revision {}; SHA-256 {}. No core mapping or inferred inverse/transitivity.",
+            metadata.pid, metadata.label, metadata.revision, metadata.sha256
+        ),
+        roles: BTreeMap::from([("subject".into(), subject), ("value".into(), value)]),
+        qualifiers: BTreeMap::new(),
+        traversals: if metadata.datatype == "wikibase-item" {
+            vec![Traversal {
+                from_role: "subject".into(),
+                to_role: "value".into(),
+                bidirectional: false,
+            }]
+        } else {
+            Vec::new()
+        },
+        allow_conditions: false,
+        allow_negation: false,
+        allow_valid_time: false,
+    }
 }

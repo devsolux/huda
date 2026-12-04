@@ -4,11 +4,11 @@ pub mod clients;
 use crate::api::contracts;
 use crate::error::{Error, Result};
 use crate::runtime::{framing, ipc::Client};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
 pub fn request_meta() -> Value {
@@ -144,7 +144,7 @@ fn handle(request: Value, client: &Client, cancelled: Arc<AtomicBool>) -> Value 
                 -32601,
                 "Method is not supported by Huda MCP 2026-07-28",
                 None,
-            )
+            );
         }
     };
     result["resultType"] = "complete".into();
@@ -174,38 +174,36 @@ pub fn stdio(client: Client, observer: Option<clients::Observer>) -> Result<()> 
                 }
             };
             if request.get("id").is_none() {
-                if request["jsonrpc"] == "2.0" && request["method"] == "notifications/cancelled" {
-                    if let Some(id) = request
+                if request["jsonrpc"] == "2.0"
+                    && request["method"] == "notifications/cancelled"
+                    && let Some(id) = request
                         .pointer("/params/requestId")
                         .filter(|id| valid_id(id))
-                    {
-                        if let Some(flag) = active
-                            .lock()
-                            .map_err(|_| {
-                                Error::new("INTERNAL_ERROR", "MCP cancellation state unavailable")
-                            })?
-                            .get(&id.to_string())
-                        {
-                            flag.store(true, Ordering::Release);
-                        }
-                    }
+                    && let Some(flag) = active
+                        .lock()
+                        .map_err(|_| {
+                            Error::new("INTERNAL_ERROR", "MCP cancellation state unavailable")
+                        })?
+                        .get(&id.to_string())
+                {
+                    flag.store(true, Ordering::Release);
                 }
                 // Never execute tool calls delivered as notifications. Notifications get no response.
                 continue;
             }
             if let Err(error) = validate(&request) {
-                if refuses_handshake(&error) {
-                    if let Some(observer) = &observer {
-                        observer.refused();
-                    }
+                if refuses_handshake(&error)
+                    && let Some(observer) = &observer
+                {
+                    observer.refused();
                 }
                 write(&output, &error)?;
                 continue;
             }
-            if request["method"] == "tools/call" {
-                if let Some(observer) = &observer {
-                    observer.used();
-                }
+            if request["method"] == "tools/call"
+                && let Some(observer) = &observer
+            {
+                observer.used();
             }
             let key = request["id"].to_string();
             let flag = Arc::new(AtomicBool::new(false));

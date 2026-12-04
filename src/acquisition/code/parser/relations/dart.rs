@@ -7,9 +7,9 @@
 //!   selector. A call on a call's result (`getFn()()`) keeps the older flat
 //!   `identifier` + `selector(argument_part)` form.
 
-use super::super::{node_text, NamedChildAt};
-use super::helpers::MAX_SUBTREE_DEPTH;
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
+use super::helpers::MAX_SUBTREE_DEPTH;
 use crate::acquisition::code::semantics::{REL_CALLS, REL_IMPORTS};
 
 /// Extract Dart import targets from `import_or_export` nodes.
@@ -39,10 +39,10 @@ pub(super) fn extract_dart_imports(
             }
         }
         for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child_at(i) {
-                if let Some(result) = find_uri_string_inner(&child, source, depth + 1) {
-                    return Some(result);
-                }
+            if let Some(child) = node.named_child_at(i)
+                && let Some(result) = find_uri_string_inner(&child, source, depth + 1)
+            {
+                return Some(result);
             }
         }
         None
@@ -169,10 +169,10 @@ fn assignable_selector_name(selector: &tree_sitter::Node, source: &str) -> Optio
             "unconditional_assignable_selector" | "conditional_assignable_selector"
         ) {
             for j in 0..inner.named_child_count() {
-                if let Some(id) = inner.named_child_at(j) {
-                    if id.kind() == "identifier" {
-                        return Some(node_text(&id, source).to_string());
-                    }
+                if let Some(id) = inner.named_child_at(j)
+                    && id.kind() == "identifier"
+                {
+                    return Some(node_text(&id, source).to_string());
                 }
             }
         }

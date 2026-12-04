@@ -4,14 +4,13 @@ use super::query::{GoalSpec, RelationRequest};
 use super::*;
 use crate::acquisition::admission::*;
 use crate::answer::{
-    self,
+    self, AnswerStatus, AskRequest,
     llm::{LocalLlm, ModelUse, UnavailableModel},
-    AnswerStatus, AskRequest,
 };
 use crate::error::Result;
 use crate::runtime::Profile;
 use crate::storage::Store;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 struct Fixture {
@@ -222,12 +221,13 @@ fn partial_refresh_does_not_withdraw_but_complete_scope_can() {
     let imported = f.store.publish_source(&f.caller, first).unwrap();
     let id = imported.published[0].relation_id.clone();
     let partial = f.batch("2", 1, false, ExtractedData::default());
-    assert!(f
-        .store
-        .publish_source(&f.caller, partial)
-        .unwrap()
-        .withdrawn_assertion_ids
-        .is_empty());
+    assert!(
+        f.store
+            .publish_source(&f.caller, partial)
+            .unwrap()
+            .withdrawn_assertion_ids
+            .is_empty()
+    );
     let view = f
         .store
         .get_relation(
@@ -554,9 +554,11 @@ fn interrupted_first_initialization_does_not_brick_the_profile() {
 fn read_connection_is_not_a_mutation_seam() {
     let f = Fixture::new();
     let reader = f.store.open_reader().unwrap();
-    assert!(reader
-        .execute("UPDATE system_meta SET tx_tick=999", [])
-        .is_err());
+    assert!(
+        reader
+            .execute("UPDATE system_meta SET tx_tick=999", [])
+            .is_err()
+    );
 }
 #[test]
 fn private_assertion_set_is_not_in_public_relation_version_or_history() {
@@ -656,10 +658,12 @@ fn opposite_polarity_is_disclosed_as_a_conflict_and_blocks_goal_coverage() {
     assert_eq!(context.conflicts.len(), 1);
     assert_eq!(context.conflicts[0].state, "potential_conflict");
     assert!(!context.goal_coverage.goal_met);
-    assert!(context
-        .unknowns
-        .iter()
-        .any(|reason| reason.contains("negative")));
+    assert!(
+        context
+            .unknowns
+            .iter()
+            .any(|reason| reason.contains("negative"))
+    );
 }
 
 #[test]
@@ -682,10 +686,12 @@ fn valid_time_outside_the_requested_instant_is_not_coverage() {
     goal.valid_at = Some(5_000);
     let context = f.store.query_goal(&f.caller, goal.clone()).unwrap();
     assert!(!context.goal_coverage.goal_met);
-    assert!(context
-        .unknowns
-        .iter()
-        .any(|reason| reason.contains("domain time")));
+    assert!(
+        context
+            .unknowns
+            .iter()
+            .any(|reason| reason.contains("domain time"))
+    );
     goal.valid_at = Some(1_500);
     assert!(
         f.store
@@ -818,10 +824,12 @@ fn auto_expansion_without_independent_consent_creates_no_job_and_no_egress() {
     assert!(response.expansion.is_none());
     assert!(!response.goal_coverage.goal_met);
     assert!(!response.knowledge_needs.is_empty());
-    assert!(response
-        .degraded_components
-        .iter()
-        .any(|d| d.starts_with("knowledge_expansion_blocked")));
+    assert!(
+        response
+            .degraded_components
+            .iter()
+            .any(|d| d.starts_with("knowledge_expansion_blocked"))
+    );
     // An explicit expansion request is refused before any HTTP request as well.
     let error = app
         .dispatch(
@@ -1122,10 +1130,11 @@ fn hub_seed_context_is_trimmed_and_disclosed() {
     assert!(crate::relation::canonical_bytes(&context).unwrap().len() <= 524_288);
     let slot = &context.goal_coverage.slots[0];
     assert!(!slot.coverage_basis.is_empty());
-    assert!(slot
-        .coverage_basis
-        .iter()
-        .all(|id| context.relations.iter().any(|r| &r.relation_id == id)));
+    assert!(
+        slot.coverage_basis
+            .iter()
+            .all(|id| context.relations.iter().any(|r| &r.relation_id == id))
+    );
 }
 struct BudgetedAnswerModel;
 impl LocalLlm for BudgetedAnswerModel {
@@ -1271,9 +1280,11 @@ fn model_input_over_budget_degrades_instead_of_failing() {
     let context = f.store.query_goal(&f.caller, goal).unwrap();
     let response = answer::formulate(&context, &OversizedInputModel).unwrap();
     assert!(matches!(response.status, AnswerStatus::ModelUnavailable));
-    assert!(response
-        .degraded_components
-        .contains(&"model_input_exceeds_budget".to_string()));
+    assert!(
+        response
+            .degraded_components
+            .contains(&"model_input_exceeds_budget".to_string())
+    );
 }
 #[test]
 fn a_provider_owned_source_refuses_local_imports() {

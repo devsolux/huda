@@ -100,42 +100,42 @@ fn build(root: tree_sitter::Node, source: &str) -> HashMap<usize, ImplBlock> {
     let mut blocks = HashMap::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "impl_item" {
-            if let Some(ty) = node.child_by_field_name("type") {
-                let of_trait = node.child_by_field_name("trait").map(|t| {
-                    node_text(&t, source)
-                        .chars()
-                        .filter(|c| !c.is_whitespace())
-                        .collect()
-                });
-                let mut methods = Vec::new();
-                if let Some(body) = node.child_by_field_name("body") {
-                    let mut cursor = body.walk();
-                    for item in body.named_children(&mut cursor) {
-                        if item.kind() != "function_item" {
-                            continue;
-                        }
-                        if let Some(name) = item.child_by_field_name("name") {
-                            methods.push((
-                                node_text(&name, source).to_string(),
-                                item.start_position().row as u32 + 1,
-                                cfg_gated(item, source),
-                            ));
-                        }
+        if node.kind() == "impl_item"
+            && let Some(ty) = node.child_by_field_name("type")
+        {
+            let of_trait = node.child_by_field_name("trait").map(|t| {
+                node_text(&t, source)
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect()
+            });
+            let mut methods = Vec::new();
+            if let Some(body) = node.child_by_field_name("body") {
+                let mut cursor = body.walk();
+                for item in body.named_children(&mut cursor) {
+                    if item.kind() != "function_item" {
+                        continue;
+                    }
+                    if let Some(name) = item.child_by_field_name("name") {
+                        methods.push((
+                            node_text(&name, source).to_string(),
+                            item.start_position().row as u32 + 1,
+                            cfg_gated(item, source),
+                        ));
                     }
                 }
-                blocks.insert(
-                    node.id(),
-                    ImplBlock {
-                        ty: crate::acquisition::code::parser::rust_impl_type_name(node_text(
-                            &ty, source,
-                        )),
-                        of_trait,
-                        methods,
-                        module: enclosing_module(node),
-                    },
-                );
             }
+            blocks.insert(
+                node.id(),
+                ImplBlock {
+                    ty: crate::acquisition::code::parser::rust_impl_type_name(node_text(
+                        &ty, source,
+                    )),
+                    of_trait,
+                    methods,
+                    module: enclosing_module(node),
+                },
+            );
         }
         let mut cursor = node.walk();
         stack.extend(node.named_children(&mut cursor));
@@ -270,11 +270,7 @@ fn pin_has(pointer: Option<tree_sitter::Node>, source: &str, method: &str) -> bo
             let unique = p
                 .children(&mut c)
                 .any(|ch| ch.kind() == "mutable_specifier");
-            if unique {
-                Ptr::Unique
-            } else {
-                Ptr::Shared
-            }
+            if unique { Ptr::Unique } else { Ptr::Shared }
         }
         Some(p) if p.kind() == "generic_type" => {
             let base = p
@@ -314,7 +310,7 @@ pub(super) fn answered_by_the_self_wrapper(
         match cur {
             Some(n) if n.kind() == "function_item" => break n,
             Some(n) if matches!(n.kind(), "impl_item" | "trait_item" | "source_file") => {
-                return false
+                return false;
             }
             Some(n) => cur = n.parent(),
             None => return false,
@@ -351,8 +347,8 @@ pub(super) fn answered_by_the_self_wrapper(
         "Pin" => {
             let pointer = ty.child_by_field_name("type_arguments").and_then(|args| {
                 let mut c = args.walk();
-                let first = args.named_children(&mut c).next();
-                first
+
+                args.named_children(&mut c).next()
             });
             pin_has(pointer, source, method)
         }

@@ -17,7 +17,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use super::{node_text, NamedChildAt};
+use super::{NamedChildAt, node_text};
 
 pub(super) const MEMBER_META: &str = crate::acquisition::code::semantics::CALL_META_MEMBER;
 
@@ -104,10 +104,10 @@ fn collect(
         }
         (_, "import_clause") | (_, "namespace_import") => {
             for i in 0..node.named_child_count() {
-                if let Some(c) = node.named_child_at(i) {
-                    if c.kind() == "identifier" {
-                        out.insert(text(c), js_import_specifier(node, source));
-                    }
+                if let Some(c) = node.named_child_at(i)
+                    && c.kind() == "identifier"
+                {
+                    out.insert(text(c), js_import_specifier(node, source));
                 }
             }
         }
@@ -126,18 +126,18 @@ fn collect(
                 Some(v) if v.kind() == "await_expression" => v.named_child(0),
                 v => v,
             };
-            if let Some(load) = value.filter(|v| is_module_load(*v, source)) {
-                if let Some(name) = node.child_by_field_name("name") {
-                    let spec = load
-                        .child_by_field_name("arguments")
-                        .and_then(|a| a.named_child(0))
-                        .map(|a| {
-                            node_text(&a, source)
-                                .trim_matches(['"', '\'', '`'])
-                                .to_string()
-                        });
-                    bind_pattern(name, source, &spec, out);
-                }
+            if let Some(load) = value.filter(|v| is_module_load(*v, source))
+                && let Some(name) = node.child_by_field_name("name")
+            {
+                let spec = load
+                    .child_by_field_name("arguments")
+                    .and_then(|a| a.named_child(0))
+                    .map(|a| {
+                        node_text(&a, source)
+                            .trim_matches(['"', '\'', '`'])
+                            .to_string()
+                    });
+                bind_pattern(name, source, &spec, out);
             }
         }
         _ => {}
@@ -775,10 +775,10 @@ fn hoisted_var(
         if is_function_like(c.kind()) || matches!(c.kind(), "class_declaration" | "class") {
             continue;
         }
-        if c.kind() == "variable_declaration" {
-            if let Some(found) = declarators(c, name, source) {
-                return Some(found);
-            }
+        if c.kind() == "variable_declaration"
+            && let Some(found) = declarators(c, name, source)
+        {
+            return Some(found);
         }
         if let Some(found) = hoisted_var(c, name, source, depth + 1) {
             return Some(found);

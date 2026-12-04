@@ -2,7 +2,7 @@
 //! here widens who can read it, a file keeps the mode its owner gave it, and no write leaves it
 //! half done. Errors name no path and no content.
 use super::invalid_config;
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -129,10 +129,10 @@ pub fn update(path: &Path, edit: impl FnOnce(&str) -> Result<Option<String>>) ->
     if fs::metadata(&target).is_ok_and(|metadata| metadata.permissions().readonly()) {
         return Err(unsafe_file());
     }
-    if let Some(parent) = target.parent() {
-        if !parent.exists() {
-            create_private_folder(parent)?;
-        }
+    if let Some(parent) = target.parent()
+        && !parent.exists()
+    {
+        create_private_folder(parent)?;
     }
     back_up(path, &target, &current)?;
     replace(&target, &updated)?;
@@ -251,7 +251,7 @@ mod tests {
     #[cfg(unix)]
     mod unix {
         use super::*;
-        use std::os::unix::fs::{symlink, FileTypeExt, PermissionsExt};
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
 
         fn mode(path: &Path) -> u32 {
             fs::metadata(path).unwrap().permissions().mode() & 0o777

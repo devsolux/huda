@@ -1257,11 +1257,13 @@ app.get('/users', async (req, res) => {
         route.target_name, route.source_name,
         "routes_to is a self-edge on the handler node"
     );
-    assert!(route
-        .metadata
-        .as_deref()
-        .unwrap_or("")
-        .contains("\"inline\":true"));
+    assert!(
+        route
+            .metadata
+            .as_deref()
+            .unwrap_or("")
+            .contains("\"inline\":true")
+    );
     // The call inside the handler attributes to the handler, not the file <module>.
     let call = relations
         .iter()
@@ -1270,8 +1272,11 @@ app.get('/users', async (req, res) => {
                 && r.target_name == "fetchUser"
         })
         .expect("fetchUser call edge");
-    assert_eq!(call.source_name, route.source_name,
-        "inline-handler call must scope to the SAME synthetic handler node as the route edge, got source={}", call.source_name);
+    assert_eq!(
+        call.source_name, route.source_name,
+        "inline-handler call must scope to the SAME synthetic handler node as the route edge, got source={}",
+        call.source_name
+    );
     // Node materialization: extract_nodes produces a function node with the same name.
     let tree =
         crate::acquisition::code::parser::treesitter::parse_tree(code, "typescript").unwrap();
@@ -1791,8 +1796,11 @@ fn test_extract_python_method_call() {
         .filter(|r| r.relation == REL_CALLS)
         .map(|r| (r.source_name.as_str(), r.target_name.as_str()))
         .collect();
-    assert!(calls.iter().any(|(s, t)| *s == "caller" && *t == "method"),
-        "Python method call `obj.method()` inside `caller` should emit REL_CALLS edge with target=method; got: {:?}", calls);
+    assert!(
+        calls.iter().any(|(s, t)| *s == "caller" && *t == "method"),
+        "Python method call `obj.method()` inside `caller` should emit REL_CALLS edge with target=method; got: {:?}",
+        calls
+    );
 }
 
 #[test]
@@ -3120,8 +3128,11 @@ fn test_go_generic_embedding() {
         s
     );
     let i = go_inherits("package p\ntype X interface {\n\tContainer[int]\n}\n");
-    assert!(i.contains(&("X".into(), "Container".into())),
-        "Go: embedded generic interface Container[int] should emit inherits X->Container, got: {:?}", i);
+    assert!(
+        i.contains(&("X".into(), "Container".into())),
+        "Go: embedded generic interface Container[int] should emit inherits X->Container, got: {:?}",
+        i
+    );
 }
 
 // --- Dart mixins (`with M`) → inherits (mixin application injects methods) ---
@@ -5613,9 +5624,15 @@ fn test_n2_rust_type_associated_path_does_not_emit_references_edge() {
     // PascalCase-head (type-associated) value paths.
     let src = r#"fn f() { let _ = xs.iter().map(String::as_str); } fn as_str() {}"#;
     let rels = extract_relations(src, "rust").unwrap();
-    assert!(!rels.iter().any(|r| r.relation == REL_REFERENCES && r.target_name == "as_str"),
+    assert!(
+        !rels
+            .iter()
+            .any(|r| r.relation == REL_REFERENCES && r.target_name == "as_str"),
         "a Type::method associated path must NOT emit a references edge to the bare tail; got: {:?}",
-        rels.iter().map(|r| (r.relation.as_str(), r.target_name.as_str())).collect::<Vec<_>>());
+        rels.iter()
+            .map(|r| (r.relation.as_str(), r.target_name.as_str()))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]

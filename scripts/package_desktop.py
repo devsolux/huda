@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Package already-built native binaries. No build, install, login change or data mutation.
 
-Requires Python >=3.11. Native tools: codesign/hdiutil (macOS), dpkg-deb (Linux),
+Requires Python >=3.13 (.python-version names the one the release uses). Native tools: codesign/hdiutil (macOS), dpkg-deb (Linux),
 ISCC 7.1 (Windows installer). Credentials/signing/notarization are never inferred.
 """
-from __future__ import annotations
 
 import argparse
 import hashlib
@@ -39,6 +38,17 @@ def metadata(root: Path = ROOT) -> dict[str, str]:
 
 def run(*args: str | Path, timeout: int = 600) -> None:
     subprocess.run([str(arg) for arg in args], check=True, timeout=timeout)
+
+
+def target_directory(root: Path = ROOT) -> Path:
+    """Cargo's target directory as `cargo metadata` reports it, so CARGO_TARGET_DIR and
+    build.target-dir are honoured. Built binaries are read from <target dir>/<triple>/<profile>/,
+    Cargo's artifact layout; nothing below it is assumed."""
+    result = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps",
+         "--manifest-path", str(root / "Cargo.toml")],
+        capture_output=True, text=True, check=True, timeout=120)
+    return Path(json.loads(result.stdout)["target_directory"])
 
 
 def native_host(target: str) -> None:
@@ -133,11 +143,11 @@ def sign_mac(app: Path) -> None:
     run("codesign", "--verify", "--deep", "--strict", app)
 
 
-def dev_app(target: str, root: Path = ROOT, sign: bool = True) -> Path:
+def dev_app(target: str, root: Path = ROOT, sign: bool = True, target_dir: Path | None = None) -> Path:
     """The debug build as Huda.app. Started from a bare file, a desktop is named after that file
     and has no identifier on macOS; inside the bundle it is Huda with the product's identifier, as
     the packaged app is. Only the previous development bundle is replaced; dist/ is never touched."""
-    binaries = root / "target" / target / "debug"
+    binaries = (target_dir or target_directory(root)) / target / "debug"
     app = binaries / "Huda.app"
     with tempfile.TemporaryDirectory(prefix=".huda-dev-", dir=binaries) as temporary:
         staged = stage_mac(Path(temporary), binaries, target, root)
@@ -214,7 +224,7 @@ def main() -> int:
                "Windows": {"all", "zip", "installer"}}[platform.system()]
     if args.format not in allowed:
         raise ValueError("The requested format does not belong to this native target")
-    binaries = ROOT / "target" / args.target / "release"
+    binaries = target_directory() / args.target / "release"
     if not (ROOT / "Cargo.lock").is_file():
         raise ValueError("Cargo.lock missing: resolve, review and build with the same real lock first")
     dist = ROOT / "dist" / args.target

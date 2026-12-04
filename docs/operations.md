@@ -79,11 +79,13 @@ launch writes the empty `desktop.activate` marker and exits, and the running des
 the marker within about a second and shows its window. A second `--background` launch exits
 without activating anything. The lease is released by the OS when the process ends.
 
-macOS: install Huda.app outside a DMG/App Translocation before enabling login launch. auto-launch
-0.6.0 needs paths without unsupported XML characters. Linux: that version hardcodes
-`~/.config/autostart`; a custom `XDG_CONFIG_HOME` is explicitly reported unsupported rather than
-silently writing to the wrong directory. Spaces are safely quoted as one Exec argument;
-unsupported escape/field-code characters are rejected. Windows: registration is HKCU only.
+macOS: install Huda.app outside a DMG/App Translocation before enabling login launch.
+auto-launch 0.6.1 escapes the path in the LaunchAgent plist. Linux: it still hardcodes
+`~/.config/autostart`, so a custom `XDG_CONFIG_HOME` is reported as unsupported rather than
+silently writing to the wrong directory. It quotes a path with spaces as one Exec argument. A
+path with desktop-entry escape or field-code characters stays rejected until auto-launch's
+escaping of them is qualified on Linux. Windows: registration is HKCU only, and auto-launch
+quotes the executable in the Run value.
 Disabling/removing an entry does not delete relation data. Windows uninstallation removes only
 this installation's own matching login entry and installed files, never the profile in
 `%USERPROFILE%\.devsolux\huda`.

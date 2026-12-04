@@ -11,9 +11,9 @@
 //! field (that value IS the reference we want to keep). Without this a bare local
 //! passed as an argument would fabricate an edge to a same-named global function.
 
-use super::super::{node_text, NamedChildAt};
-use super::helpers::MAX_SUBTREE_DEPTH;
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
+use super::helpers::MAX_SUBTREE_DEPTH;
 use crate::acquisition::code::semantics::{REL_INHERITS, REL_REFERENCES};
 
 /// C++ base classes → `inherits` edges. Called on a `class_specifier` /
@@ -65,17 +65,17 @@ pub(super) fn extract_cpp_inheritance(
                 _ => break,
             }
         }
-        if let Some(name) = name {
-            if !name.is_empty() {
-                out.push(ParsedRelation {
-                    source_name: class_name.to_string(),
-                    target_name: name.to_string(),
-                    relation: REL_INHERITS.into(),
-                    metadata: None,
-                    source_language: String::new(),
-                    source_line: None,
-                });
-            }
+        if let Some(name) = name
+            && !name.is_empty()
+        {
+            out.push(ParsedRelation {
+                source_name: class_name.to_string(),
+                target_name: name.to_string(),
+                relation: REL_INHERITS.into(),
+                metadata: None,
+                source_language: String::new(),
+                source_line: None,
+            });
         }
     }
     out
@@ -179,10 +179,10 @@ fn collect_c_decls(
     }
     if matches!(node.kind(), "parameter_declaration" | "declaration") {
         for i in 0..node.named_child_count() {
-            if let Some(child) = node.named_child_at(i) {
-                if let Some(name) = c_declared_name(&child, source, 0) {
-                    out.insert(name);
-                }
+            if let Some(child) = node.named_child_at(i)
+                && let Some(name) = c_declared_name(&child, source, 0)
+            {
+                out.insert(name);
             }
         }
     }

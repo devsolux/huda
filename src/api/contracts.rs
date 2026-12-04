@@ -3,7 +3,7 @@ use super::{BackupRequest, Empty, HistoryRequest, SourceRequest};
 use crate::acquisition::{admission::*, expand::*, providers::*};
 use crate::answer::AskRequest;
 use crate::relation::{query::*, *};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 pub struct Operation {
     pub name: &'static str,
@@ -35,8 +35,7 @@ pub const OPERATIONS: &[Operation] = &[
         verb: "post",
         path: "/api/v1/relations",
         tool: Some("assert_relation"),
-        description:
-            "Assert a typed relation. Evidence is optional; origin and policy checks are mandatory.",
+        description: "Assert a typed relation. Evidence is optional; origin and policy checks are mandatory.",
         read_only: false,
     },
     Operation {
@@ -108,8 +107,7 @@ pub const OPERATIONS: &[Operation] = &[
         verb: "post",
         path: "/api/v1/answers",
         tool: Some("ask_huda"),
-        description:
-            "Answer from authorized Relation Context. Auto expansion never grants consent.",
+        description: "Answer from authorized Relation Context. Auto expansion never grants consent.",
         read_only: false,
     },
     Operation {
@@ -117,8 +115,7 @@ pub const OPERATIONS: &[Operation] = &[
         verb: "post",
         path: "/api/v1/knowledge/expand",
         tool: Some("expand_knowledge"),
-        description:
-            "Start one bounded acquisition job for internally derived goal-specific needs.",
+        description: "Start one bounded acquisition job for internally derived goal-specific needs.",
         read_only: false,
     },
     Operation {
@@ -174,8 +171,7 @@ pub const OPERATIONS: &[Operation] = &[
         verb: "delete",
         path: "/api/v1/sources/{source_key}",
         tool: None,
-        description:
-            "Withdraw only this owned source's assertions; retain other origins and history.",
+        description: "Withdraw only this owned source's assertions; retain other origins and history.",
         read_only: false,
     },
     Operation {
@@ -191,8 +187,7 @@ pub const OPERATIONS: &[Operation] = &[
         verb: "post",
         path: "/api/v1/jobs/cancel",
         tool: Some("cancel_job"),
-        description:
-            "Cancel an owned job with version CAS; already committed transactions are retained.",
+        description: "Cancel an owned job with version CAS; already committed transactions are retained.",
         read_only: false,
     },
     Operation {
@@ -371,10 +366,10 @@ fn hoist(schema: &mut Value, components: &mut Map<String, Value>) {
 fn rewrite_refs(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            if let Some(Value::String(reference)) = map.get_mut("$ref") {
-                if let Some(tail) = reference.strip_prefix("#/$defs/") {
-                    *reference = format!("#/components/schemas/{tail}");
-                }
+            if let Some(Value::String(reference)) = map.get_mut("$ref")
+                && let Some(tail) = reference.strip_prefix("#/$defs/")
+            {
+                *reference = format!("#/components/schemas/{tail}");
             }
             for child in map.values_mut() {
                 rewrite_refs(child);

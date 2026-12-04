@@ -244,17 +244,17 @@ fn more_menu(ui: &mut egui::Ui, row: &ClientStatus, request: &mut Option<Request
         return;
     }
     let menu = ui.menu_button("…", |ui| {
-        if let Some(snippet) = &row.snippet {
-            if ui.button("Copy Entry").clicked() {
-                *request = Some(Request::Copy(snippet.clone()));
-                ui.close();
-            }
+        if let Some(snippet) = &row.snippet
+            && ui.button("Copy Entry").clicked()
+        {
+            *request = Some(Request::Copy(snippet.clone()));
+            ui.close();
         }
-        if let Some(link) = row.link {
-            if ui.button("Copy Link").clicked() {
-                *request = Some(Request::Copy(link.to_owned()));
-                ui.close();
-            }
+        if let Some(link) = row.link
+            && ui.button("Copy Link").clicked()
+        {
+            *request = Some(Request::Copy(link.to_owned()));
+            ui.close();
         }
         if row.state == ClientState::NeedsRepair && ui.button("Disconnect…").clicked() {
             *request = Some(Request::Propose(Proposal::new(Change::Disconnect, row)));
@@ -366,10 +366,10 @@ impl Panel {
                     widgets::row_detail(ui, &detail);
                 }
                 // The file matters when it is the problem. Otherwise the sheet names it.
-                if row.state == ClientState::Blocked {
-                    if let Some(path) = &row.path {
-                        widgets::row_detail(ui, &path.display().to_string());
-                    }
+                if row.state == ClientState::Blocked
+                    && let Some(path) = &row.path
+                {
+                    widgets::row_detail(ui, &path.display().to_string());
                 }
             },
             |ui| {

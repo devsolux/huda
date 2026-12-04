@@ -21,6 +21,18 @@
   `<type>: <what changed>` message and scans staged changes with gitleaks. `make github-workflow`
   starts a release dry run and `make github-allow-action` sets the repository's Actions
   permissions.
+- Huda is built with edition 2024 and declares `rust-version = "1.100"`. The code uses let
+  chains, rustfmt's 2024 style, `str::trim_prefix`/`trim_suffix`, `core::mem::DropGuard` and
+  `Vec::from_fn`. Cargo's `unused_dependencies` lint is on.
+- The developer scripts need Python 3.13 or later. `.python-version` names 3.15.2, the release's
+  Python, and `make` and `./dev.sh` use it when it is installed.
+- `make ci` refuses a `rustc` other than the one `rust-toolchain.toml` pins, and a Python older
+  than 3.13.
+- Packaging and the smoke test find the binaries through `cargo metadata`, so
+  `CARGO_TARGET_DIR` and `build.target-dir` work.
+- Login launch: auto-launch 0.6.1 escapes and quotes the executable path itself, so Huda passes
+  it unquoted. On macOS, Huda.app can now be registered from a folder whose path contains `&`,
+  `<`, `>`, `"` or `'`. The Windows Run value is unchanged.
 
 ### Security
 
@@ -38,12 +50,19 @@
   clear the unsound warnings RUSTSEC-2026-0386 and -0486, and the two yanked packages are
   replaced. webpki-root-certs 1.0.12 drops seven roots Mozilla no longer trusts for TLS.
   `cargo audit` reports no vulnerabilities and three unmaintained-crate warnings.
-- eframe/egui 0.37.0. Copy and paste keep working: eframe made the clipboard an optional
+- eframe/egui 0.38.0. Copy and paste keep working: eframe made the clipboard an optional
   feature, and the desktop now asks for it. A sheet is still one modal dialog for a screen
-  reader; egui 0.37 would have wrapped it in a second, unnamed one. On Linux, copy and paste
-  under Wayland can also go through the data-control protocol.
-- Rust 1.100.0 is the pinned toolchain (was 1.99.0); it includes the 1.99.1 fix for a
+  reader; since 0.37, egui would wrap it in a second, unnamed one. On Linux, copy and paste
+  under Wayland can also go through the data-control protocol. egui 0.38 pads and rounds inline
+  code and centres the text of single-line fields.
+- Rust 1.100.1 is the pinned toolchain (was 1.99.0). It includes the 1.99.1 fix for a
   miscompilation of FFI `bool` return values on x86-64.
+- tray-icon 0.28.0 with muda 0.22.1, auto-launch 0.6.1, rusqlite 0.43.0 (SQLite stays 3.54.1),
+  windows-sys 0.101.0 and the C# grammar 0.24.0, which parses C# 14 extension declarations and
+  file-based app directives.
+- Cargo.lock is resolved afresh (570 entries), with compatible updates that include blake3 1.8.9,
+  sha2 0.11.3, clap 4.6.10, jsonc-parser 0.34.2, toml_edit 0.25.21, rustls 0.23.48 and
+  hyper 1.13.0. pin-project-lite 0.2.19 replaces the yanked 0.2.17.
 - CI and release tools: actions/setup-python v7.1.0 with Python 3.15.2, sigstore/cosign-installer
   v4.1.3 with cosign v3.1.4, and Inno Setup 7.1.1, which fixes how 64-bit installers announce
   checked list items to screen readers.

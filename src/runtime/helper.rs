@@ -1,5 +1,5 @@
 //! The helper is a fixed sibling, never an executable supplied by a prompt or PATH.
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

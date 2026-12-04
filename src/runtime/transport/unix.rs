@@ -1,4 +1,4 @@
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use crate::runtime::Profile;
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};

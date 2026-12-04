@@ -21,8 +21,8 @@
 //! `exports::EXPORT_PASSES`, `super::REFERENCE_PASSES`.
 
 use super::super::lang_config::LanguageConfig;
-use super::super::{node_text, NamedChildAt};
-use super::helpers::{extract_string_from_subtree, MAX_SUBTREE_DEPTH};
+use super::super::{NamedChildAt, node_text};
+use super::helpers::{MAX_SUBTREE_DEPTH, extract_string_from_subtree};
 use super::{LangKey, ParsedRelation};
 use crate::acquisition::code::semantics::REL_IMPORTS;
 
@@ -202,7 +202,7 @@ fn extract_php_include(ctx: &ImportCtx, results: &mut Vec<ParsedRelation>) {
     };
     let stem = {
         let bare = raw.rsplit(['/', '\\']).next().unwrap_or(raw.as_str());
-        bare.strip_suffix(".php").unwrap_or(bare).to_string()
+        bare.trim_suffix(".php").to_string()
     };
     if stem.is_empty() {
         return;
@@ -227,10 +227,10 @@ fn extract_php_use(ctx: &ImportCtx, results: &mut Vec<ParsedRelation>) {
             if let Some(child) = n.child(i) {
                 if child.kind() == "name" {
                     result = Some(node_text(&child, source).to_string());
-                } else if matches!(child.kind(), "qualified_name" | "namespace_name") {
-                    if let Some(inner) = find_last_name(&child, source, depth + 1) {
-                        result = Some(inner);
-                    }
+                } else if matches!(child.kind(), "qualified_name" | "namespace_name")
+                    && let Some(inner) = find_last_name(&child, source, depth + 1)
+                {
+                    result = Some(inner);
                 }
             }
         }
@@ -243,10 +243,10 @@ fn extract_php_use(ctx: &ImportCtx, results: &mut Vec<ParsedRelation>) {
         if child.kind() != "namespace_use_clause" {
             continue;
         }
-        if let Some(name) = find_last_name(&child, ctx.source, 0) {
-            if !name.is_empty() {
-                results.push(ctx.module_import(name, None));
-            }
+        if let Some(name) = find_last_name(&child, ctx.source, 0)
+            && !name.is_empty()
+        {
+            results.push(ctx.module_import(name, None));
         }
     }
 }
@@ -290,10 +290,10 @@ fn extract_java_import(ctx: &ImportCtx, results: &mut Vec<ParsedRelation>) {
             "identifier" => Some(node_text(&first, ctx.source).to_string()),
             _ => None,
         });
-    if let Some(name) = target {
-        if !name.is_empty() {
-            results.push(ctx.module_import(name, None));
-        }
+    if let Some(name) = target
+        && !name.is_empty()
+    {
+        results.push(ctx.module_import(name, None));
     }
 }
 
@@ -491,34 +491,35 @@ pub(super) fn extract_import_names(
                     let clause_has_namespace = (0..child.named_child_count())
                         .filter_map(|j| child.named_child_at(j))
                         .any(|b| b.kind() == "namespace_import");
-                    if child.kind() == "import_clause" && !clause_has_namespace {
-                        if let Some(js_module) = js_module.as_deref() {
-                            for j in 0..child.named_child_count() {
-                                let Some(binding) = child.named_child_at(j) else {
-                                    continue;
-                                };
-                                if binding.kind() != "identifier" {
-                                    continue;
-                                }
-                                let name = node_text(&binding, source);
-                                if name.is_empty() {
-                                    continue;
-                                }
-                                results.push(ParsedRelation {
-                                    source_name: "<module>".into(),
-                                    target_name: name.to_string(),
-                                    relation: REL_IMPORTS.into(),
-                                    metadata: Some(
-                                        serde_json::json!({
-                                            "q": crate::acquisition::code::semantics::IMPORT_Q_DEFAULT,
-                                            "js_module": js_module,
-                                        })
-                                        .to_string(),
-                                    ),
-                                    source_language: String::new(),
-                                    source_line: None,
-                                });
+                    if child.kind() == "import_clause"
+                        && !clause_has_namespace
+                        && let Some(js_module) = js_module.as_deref()
+                    {
+                        for j in 0..child.named_child_count() {
+                            let Some(binding) = child.named_child_at(j) else {
+                                continue;
+                            };
+                            if binding.kind() != "identifier" {
+                                continue;
                             }
+                            let name = node_text(&binding, source);
+                            if name.is_empty() {
+                                continue;
+                            }
+                            results.push(ParsedRelation {
+                                source_name: "<module>".into(),
+                                target_name: name.to_string(),
+                                relation: REL_IMPORTS.into(),
+                                metadata: Some(
+                                    serde_json::json!({
+                                        "q": crate::acquisition::code::semantics::IMPORT_Q_DEFAULT,
+                                        "js_module": js_module,
+                                    })
+                                    .to_string(),
+                                ),
+                                source_language: String::new(),
+                                source_line: None,
+                            });
                         }
                     }
                     // For named imports: import { Foo, Bar } from '...'

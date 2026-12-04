@@ -27,7 +27,7 @@
 //! - anything else is a crate name: std's, another workspace package's, or a
 //!   dependency's. The resolver tells them apart ([`UseRoot::Extern`]).
 
-use super::super::{node_text, NamedChildAt};
+use super::super::{NamedChildAt, node_text};
 use super::helpers::MAX_SUBTREE_DEPTH;
 use std::collections::{HashMap, HashSet};
 
@@ -254,10 +254,10 @@ fn macro_declared_items(node: &tree_sitter::Node, source: &str) -> Vec<(&'static
                 continue;
             }
             let text = node_text(&c, source);
-            if let Some(kind) = prev {
-                if c.kind() == "identifier" {
-                    out.push((kind, text.to_string()));
-                }
+            if let Some(kind) = prev
+                && c.kind() == "identifier"
+            {
+                out.push((kind, text.to_string()));
             }
             prev = match text {
                 "mod" => Some("mod_item"),
@@ -351,18 +351,18 @@ fn collect_bindings(
         }
         "self" => {
             // `use a::b::{self, C}` binds `b`.
-            if let Some(last) = prefix.last() {
-                if !matches!(last.as_str(), "crate" | "self" | "super") {
-                    scope.names.insert(last.clone(), prefix.to_vec());
-                }
+            if let Some(last) = prefix.last()
+                && !matches!(last.as_str(), "crate" | "self" | "super")
+            {
+                scope.names.insert(last.clone(), prefix.to_vec());
             }
         }
         "scoped_identifier" | "identifier" | "crate" | "super" => {
             let full = path_of(Some(*node));
-            if let Some(last) = full.last() {
-                if !matches!(last.as_str(), "crate" | "self" | "super" | "*") {
-                    scope.names.insert(last.clone(), full.clone());
-                }
+            if let Some(last) = full.last()
+                && !matches!(last.as_str(), "crate" | "self" | "super" | "*")
+            {
+                scope.names.insert(last.clone(), full.clone());
             }
         }
         _ => {}
@@ -407,19 +407,14 @@ fn normalize(
         _ => {
             // A root another `use` binds, looked up from the scope of this one
             // (a binding never answers for its own root: `use foo;`).
-            if depth < 3 {
-                if let Some((base_path, base_scope)) =
+            if depth < 3
+                && let Some((base_path, base_scope)) =
                     lookup(scopes, scope_node, &first, true, false)
-                {
-                    if base_path != path {
-                        if let Some((mut base, root)) =
-                            normalize(scopes, &base_scope, base_path, depth + 1)
-                        {
-                            base.extend(path.into_iter().skip(1));
-                            return Some((base, root));
-                        }
-                    }
-                }
+                && base_path != path
+                && let Some((mut base, root)) = normalize(scopes, &base_scope, base_path, depth + 1)
+            {
+                base.extend(path.into_iter().skip(1));
+                return Some((base, root));
             }
             Some((path, UseRoot::Extern))
         }
@@ -717,13 +712,13 @@ mod tests {
         while let Some(n) = stack.pop() {
             if n.kind() == "call_expression" {
                 let f = n.child_by_field_name("function").unwrap();
-                if let Some(id) = leftmost_name(&f) {
-                    if node_text(&id, src) == callee_text {
-                        let bare = f.kind() == "identifier";
-                        let out = binding(&n, src, callee_text, bare);
-                        reset();
-                        return out;
-                    }
+                if let Some(id) = leftmost_name(&f)
+                    && node_text(&id, src) == callee_text
+                {
+                    let bare = f.kind() == "identifier";
+                    let out = binding(&n, src, callee_text, bare);
+                    reset();
+                    return out;
                 }
             }
             for i in (0..n.named_child_count()).rev() {
@@ -743,43 +738,147 @@ mod tests {
         // (source, name the call opens with, expected path and root)
         type Case<'a> = (&'a str, &'a str, Option<(&'a str, UseRoot)>);
         let cases: &[Case] = &[
-            ("use std::sync::Mutex;\nfn f() { Mutex::new(); }", "Mutex", Some(("std::sync::Mutex", Extern))),
-            ("use ::std::mem::swap;\nfn f() { swap(); }", "swap", Some(("std::mem::swap", Extern))),
-            ("use a::b::C as D;\nfn f() { D::new(); }", "D", Some(("a::b::C", Extern))),
-            ("use a::{b::C, d::{E, F as G}};\nfn f() { G(); }", "G", Some(("a::d::F", Extern))),
-            ("use a::{b::C, d::{E, F as G}};\nfn f() { E(); }", "E", Some(("a::d::E", Extern))),
-            ("use tokio::sync::{self, oneshot};\nfn f() { sync::x(); }", "sync", Some(("tokio::sync", Extern))),
+            (
+                "use std::sync::Mutex;\nfn f() { Mutex::new(); }",
+                "Mutex",
+                Some(("std::sync::Mutex", Extern)),
+            ),
+            (
+                "use ::std::mem::swap;\nfn f() { swap(); }",
+                "swap",
+                Some(("std::mem::swap", Extern)),
+            ),
+            (
+                "use a::b::C as D;\nfn f() { D::new(); }",
+                "D",
+                Some(("a::b::C", Extern)),
+            ),
+            (
+                "use a::{b::C, d::{E, F as G}};\nfn f() { G(); }",
+                "G",
+                Some(("a::d::F", Extern)),
+            ),
+            (
+                "use a::{b::C, d::{E, F as G}};\nfn f() { E(); }",
+                "E",
+                Some(("a::d::E", Extern)),
+            ),
+            (
+                "use tokio::sync::{self, oneshot};\nfn f() { sync::x(); }",
+                "sync",
+                Some(("tokio::sync", Extern)),
+            ),
             ("use a::b::*;\nfn f() { C::new(); }", "C", None),
             ("use a::Tr as _;\nfn f() { Tr::x(); }", "Tr", None),
-            ("use crate::sync::Mutex;\nfn f() { Mutex::new(); }", "Mutex", Some(("crate::sync::Mutex", Project))),
-            ("use super::x::Y;\nfn f() { Y::new(); }", "Y", Some(("super::x::Y", Project))),
-            ("use self::x::Y;\nfn f() { Y::new(); }", "Y", Some(("self::x::Y", Project))),
+            (
+                "use crate::sync::Mutex;\nfn f() { Mutex::new(); }",
+                "Mutex",
+                Some(("crate::sync::Mutex", Project)),
+            ),
+            (
+                "use super::x::Y;\nfn f() { Y::new(); }",
+                "Y",
+                Some(("super::x::Y", Project)),
+            ),
+            (
+                "use self::x::Y;\nfn f() { Y::new(); }",
+                "Y",
+                Some(("self::x::Y", Project)),
+            ),
             // Inside `mod m`: `super` is the file's module, `self` is `m`.
-            ("mod m {\n use super::x::Y;\n fn f() { Y::new(); }\n}", "Y", Some(("self::x::Y", Project))),
-            ("mod m {\n use self::x::Y;\n fn f() { Y::new(); }\n}", "Y", Some(("self::m::x::Y", Project))),
+            (
+                "mod m {\n use super::x::Y;\n fn f() { Y::new(); }\n}",
+                "Y",
+                Some(("self::x::Y", Project)),
+            ),
+            (
+                "mod m {\n use self::x::Y;\n fn f() { Y::new(); }\n}",
+                "Y",
+                Some(("self::m::x::Y", Project)),
+            ),
             // A file-level use does not reach into `mod tests`...
-            ("use std::sync::Mutex;\nmod tests {\n fn t() { Mutex::new(); }\n}", "Mutex", None),
+            (
+                "use std::sync::Mutex;\nmod tests {\n fn t() { Mutex::new(); }\n}",
+                "Mutex",
+                None,
+            ),
             // ...unless it holds `use super::*`.
-            ("use std::sync::Mutex;\nmod tests {\n use super::*;\n fn t() { Mutex::new(); }\n}", "Mutex", Some(("std::sync::Mutex", Extern))),
+            (
+                "use std::sync::Mutex;\nmod tests {\n use super::*;\n fn t() { Mutex::new(); }\n}",
+                "Mutex",
+                Some(("std::sync::Mutex", Extern)),
+            ),
             // A `use` in `mod tests` binds only there.
-            ("use crate::sync::Mutex;\nmod tests {\n use std::sync::Mutex;\n fn t() { Mutex::new(); }\n}", "Mutex", Some(("std::sync::Mutex", Extern))),
-            ("fn f() {\n use std::sync::Mutex;\n { Mutex::new(); }\n}", "Mutex", Some(("std::sync::Mutex", Extern))),
+            (
+                "use crate::sync::Mutex;\nmod tests {\n use std::sync::Mutex;\n fn t() { Mutex::new(); }\n}",
+                "Mutex",
+                Some(("std::sync::Mutex", Extern)),
+            ),
+            (
+                "fn f() {\n use std::sync::Mutex;\n { Mutex::new(); }\n}",
+                "Mutex",
+                Some(("std::sync::Mutex", Extern)),
+            ),
             // A root this module declares is a module of the file.
-            ("mod util;\nuse util::helper;\nfn f() { helper(); }", "helper", Some(("self::util::helper", Project))),
-            ("cfg_rt! { pub mod runtime; }\nuse runtime::Builder;\nfn f() { Builder::new(); }", "Builder", Some(("self::runtime::Builder", Project))),
+            (
+                "mod util;\nuse util::helper;\nfn f() { helper(); }",
+                "helper",
+                Some(("self::util::helper", Project)),
+            ),
+            (
+                "cfg_rt! { pub mod runtime; }\nuse runtime::Builder;\nfn f() { Builder::new(); }",
+                "Builder",
+                Some(("self::runtime::Builder", Project)),
+            ),
             // A root another use binds.
-            ("use crate::sync;\nuse sync::Mutex;\nfn f() { Mutex::new(); }", "Mutex", Some(("crate::sync::Mutex", Project))),
-            ("extern crate my_crate as mc;\nuse mc::sync::oneshot;\nfn f() { oneshot::channel(); }", "oneshot", Some(("my_crate::sync::oneshot", Extern))),
-            ("extern crate self as mc;\nuse mc::sync::oneshot;\nfn f() { oneshot::channel(); }", "oneshot", Some(("crate::sync::oneshot", Project))),
-            ("pub use std::sync::Mutex;\nfn f() { Mutex::new(); }", "Mutex", Some(("std::sync::Mutex", Extern))),
+            (
+                "use crate::sync;\nuse sync::Mutex;\nfn f() { Mutex::new(); }",
+                "Mutex",
+                Some(("crate::sync::Mutex", Project)),
+            ),
+            (
+                "extern crate my_crate as mc;\nuse mc::sync::oneshot;\nfn f() { oneshot::channel(); }",
+                "oneshot",
+                Some(("my_crate::sync::oneshot", Extern)),
+            ),
+            (
+                "extern crate self as mc;\nuse mc::sync::oneshot;\nfn f() { oneshot::channel(); }",
+                "oneshot",
+                Some(("crate::sync::oneshot", Project)),
+            ),
+            (
+                "pub use std::sync::Mutex;\nfn f() { Mutex::new(); }",
+                "Mutex",
+                Some(("std::sync::Mutex", Extern)),
+            ),
             ("fn f() { Mutex::new(); }", "Mutex", None),
             // A local item of the call's namespace wins over a `use` of the name.
-            ("use tokio::task;\nasync fn task() {}\nfn f() { task(); }", "task", None),
-            ("use tokio::task;\nasync fn task() {}\nfn f() { task::spawn(); }", "task", Some(("tokio::task", Extern))),
-            ("use core::ptr;\nmod tests {\n use super::*;\n fn ptr() {}\n fn t() { ptr(); }\n}", "ptr", None),
-            ("cfg_rt! { pub fn spawn() {} }\nuse tokio::spawn;\nfn f() { spawn(); }", "spawn", None),
+            (
+                "use tokio::task;\nasync fn task() {}\nfn f() { task(); }",
+                "task",
+                None,
+            ),
+            (
+                "use tokio::task;\nasync fn task() {}\nfn f() { task::spawn(); }",
+                "task",
+                Some(("tokio::task", Extern)),
+            ),
+            (
+                "use core::ptr;\nmod tests {\n use super::*;\n fn ptr() {}\n fn t() { ptr(); }\n}",
+                "ptr",
+                None,
+            ),
+            (
+                "cfg_rt! { pub fn spawn() {} }\nuse tokio::spawn;\nfn f() { spawn(); }",
+                "spawn",
+                None,
+            ),
             // A glob between the call and the binding may be where the name comes from.
-            ("use crate::a::Semaphore;\nfn f() {\n use crate::b::*;\n Semaphore::new();\n}", "Semaphore", None),
+            (
+                "use crate::a::Semaphore;\nfn f() {\n use crate::b::*;\n Semaphore::new();\n}",
+                "Semaphore",
+                None,
+            ),
         ];
         let mut bad = Vec::new();
         for (src, name, want) in cases {

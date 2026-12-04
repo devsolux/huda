@@ -2,9 +2,11 @@
 use auto_launch::{
     AutoLaunch, AutoLaunchBuilder, LinuxLaunchMode, MacOSLaunchMode, WindowsEnableMode,
 };
-use huda::error::{require, Error, Result};
+use huda::error::{Error, Result, require};
 use std::path::Path;
 
+/// The executable path to register, unquoted: auto-launch 0.6.1 escapes it for the LaunchAgent
+/// plist, quotes it as one XDG `Exec` argument and quotes it in the Windows Run value.
 fn executable_argument(path: &Path) -> Result<String> {
     let text = path
         .to_str()
@@ -21,46 +23,32 @@ fn executable_argument(path: &Path) -> Result<String> {
         "INVALID_INPUT",
         "Move Huda.app to Applications before enabling launch at login",
     )?;
-    #[cfg(target_os = "macos")]
-    require(
-        !text.contains(['&', '<', '>', '"', '\'']),
-        "INVALID_INPUT",
-        "This installation path cannot be represented safely by auto-launch's LaunchAgent backend",
-    )?;
+    // auto-launch escapes desktop-entry and field-code characters too, but that escaping is
+    // not yet qualified on Linux; such a path is rejected until it is.
     #[cfg(target_os = "linux")]
-    {
-        // auto-launch 0.6 writes Exec verbatim. Quote the executable as one XDG argument.
-        // Reject escape/field-code characters until their double-unescaping is qualified.
-        require(
-            !text.contains(['"', '\\', '$', '`', '%']),
-            "INVALID_INPUT",
-            "Autostart path contains unsupported desktop-entry escape characters",
-        )?;
-        Ok(format!("\"{text}\""))
-    }
+    require(
+        !text.contains(['"', '\\', '$', '`', '%']),
+        "INVALID_INPUT",
+        "Autostart path contains unsupported desktop-entry escape characters",
+    )?;
     #[cfg(windows)]
-    {
+    let text = {
         // canonicalize produces a verbatim prefix on Windows. The Run key and installer
         // use a normal absolute Win32 path; do not strand the login entry on uninstall.
-        let path = text.strip_prefix(r"\\?\").unwrap_or(text);
+        let path = text.trim_prefix(r"\\?\");
         require(
             !path.starts_with("UNC\\") && !path.starts_with(r"\\"),
             "INVALID_INPUT",
             "Login launch must point to a local Windows installation",
         )?;
-        // auto-launch 0.6 writes `<app_path> --background` verbatim into the Run value.
-        // Quote the executable so a space in the install path stays one program token.
         require(
             !path.contains('"'),
             "INVALID_INPUT",
             "Login launch path cannot contain quotation marks",
         )?;
-        Ok(format!("\"{path}\""))
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        Ok(text.to_owned())
-    }
+        path
+    };
+    Ok(text.to_owned())
 }
 
 fn launcher(enabling: bool) -> Result<AutoLaunch> {
@@ -70,15 +58,18 @@ fn launcher(enabling: bool) -> Result<AutoLaunch> {
         if let Some(config) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
             let home =
                 std::env::var_os("HOME").ok_or_else(|| Error::invalid("HOME is unavailable"))?;
-            require(Path::new(&config) == Path::new(&home).join(".config"),
-                "UNSUPPORTED_PLATFORM", "auto-launch 0.6 does not support a custom XDG_CONFIG_HOME; no login entry was changed")?;
+            require(
+                Path::new(&config) == Path::new(&home).join(".config"),
+                "UNSUPPORTED_PLATFORM",
+                "auto-launch 0.6 does not support a custom XDG_CONFIG_HOME; no login entry was changed",
+            )?;
         }
     }
     let path = std::env::current_exe()?.canonicalize()?;
     #[cfg(windows)]
     let path = {
         let value = path.to_string_lossy();
-        std::path::PathBuf::from(value.strip_prefix(r"\\?\").unwrap_or(value.as_ref()))
+        std::path::PathBuf::from(value.trim_prefix(r"\\?\"))
     };
     // Only a new/updated entry needs a safe launch path. Status/removal must still work
     // after relocating an app into a path which cannot safely be registered.
@@ -156,22 +147,31 @@ mod tests {
     fn windows_verbatim_prefix_is_not_written_to_login_registration() {
         assert_eq!(
             executable_argument(Path::new(r"\\?\C:\Users\Test\Huda\huda-desktop.exe")).unwrap(),
-            r#""C:\Users\Test\Huda\huda-desktop.exe""#
+            r"C:\Users\Test\Huda\huda-desktop.exe"
         );
+        // auto-launch quotes the executable in the Run value; it is passed unquoted.
         assert_eq!(
             executable_argument(Path::new(r"C:\Users\Test Name\Huda\huda-desktop.exe")).unwrap(),
-            r#""C:\Users\Test Name\Huda\huda-desktop.exe""#
+            r"C:\Users\Test Name\Huda\huda-desktop.exe"
         );
         assert!(executable_argument(Path::new(r#"C:\Huda\"quoted".exe"#)).is_err());
         assert!(executable_argument(Path::new(r"\\server\share\huda-desktop.exe")).is_err());
     }
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_spaces_are_one_exec_argument_and_field_codes_are_rejected() {
+    fn linux_paths_are_passed_unquoted_and_field_codes_are_rejected() {
+        // auto-launch quotes a path with a space as one Exec argument.
         assert_eq!(
             executable_argument(Path::new("/opt/Huda App/huda-desktop")).unwrap(),
-            "\"/opt/Huda App/huda-desktop\""
+            "/opt/Huda App/huda-desktop"
         );
         assert!(executable_argument(Path::new("/opt/Huda%F/huda-desktop")).is_err());
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_xml_characters_are_left_to_the_launch_agent_escaping() {
+        let path = "/Applications/A&B <'Huda'>.app/Contents/MacOS/huda-desktop";
+        assert_eq!(executable_argument(Path::new(path)).unwrap(), path);
+        assert!(executable_argument(Path::new("/Volumes/Huda/Huda.app/Contents/MacOS/x")).is_err());
     }
 }

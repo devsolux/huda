@@ -1,9 +1,9 @@
 //! ACL-filtered snapshots, typed traversal and deterministic goal coverage have one owner.
 use super::condition::{Facts, Truth};
 use super::model::*;
-use crate::error::{require, Error, Result};
-use crate::storage::{read_epochs, Store};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::error::{Error, Result, require};
+use crate::storage::{Store, read_epochs};
+use rusqlite::{Connection, OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

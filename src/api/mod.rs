@@ -7,19 +7,19 @@ use crate::acquisition::{
     admission::*,
     expand::{self, CancelJobRequest, JobRequest, JobView},
 };
-use crate::answer::{self, llm::LocalLlm, AskRequest, AskResponse, ExpansionMode};
-use crate::error::{require, Error, Result};
+use crate::answer::{self, AskRequest, AskResponse, ExpansionMode, llm::LocalLlm};
+use crate::error::{Error, Result, require};
 use crate::relation::{query::*, *};
 use crate::runtime::auth::OsSecrets;
 use crate::storage::Store;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex, MutexGuard,
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 #[derive(Clone)]

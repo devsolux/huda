@@ -16,7 +16,7 @@
 //! nobody notices.
 
 use super::super::lang_config::LanguageConfig;
-use super::super::{node_text, NamedChildAt};
+use super::super::{NamedChildAt, node_text};
 use super::{LangKey, ParsedRelation};
 use crate::acquisition::code::semantics::{REL_EXPORTS, REL_IMPORTS};
 
@@ -188,21 +188,20 @@ pub(super) fn extract_export_names(
             "lexical_declaration" => {
                 // export const foo = ..., export let bar = ...
                 for j in 0..child.named_child_count() {
-                    if let Some(decl) = child.named_child_at(j) {
-                        if decl.kind() == "variable_declarator" {
-                            if let Some(name_node) = decl.child_by_field_name("name") {
-                                let name = node_text(&name_node, source).to_string();
-                                if !name.is_empty() {
-                                    results.push(ParsedRelation {
-                                        source_name: "<module>".into(),
-                                        target_name: name,
-                                        relation: REL_EXPORTS.into(),
-                                        metadata: None,
-                                        source_language: String::new(),
-                                        source_line: None,
-                                    });
-                                }
-                            }
+                    if let Some(decl) = child.named_child_at(j)
+                        && decl.kind() == "variable_declarator"
+                        && let Some(name_node) = decl.child_by_field_name("name")
+                    {
+                        let name = node_text(&name_node, source).to_string();
+                        if !name.is_empty() {
+                            results.push(ParsedRelation {
+                                source_name: "<module>".into(),
+                                target_name: name,
+                                relation: REL_EXPORTS.into(),
+                                metadata: None,
+                                source_language: String::new(),
+                                source_line: None,
+                            });
                         }
                     }
                 }
@@ -265,18 +264,17 @@ fn exports_ident_is_a_parameter(node: &tree_sitter::Node, source: &str) -> bool 
                 | "method_definition"
                 | "generator_function"
                 | "generator_function_declaration"
-        ) {
-            if let Some(params) = n.child_by_field_name("parameters") {
-                let text = node_text(&params, source);
-                // Word-boundary check: `exports` as a whole parameter name, not
-                // a substring of `myExports`.
-                for want in ["exports", "module"] {
-                    if text
-                        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
-                        .any(|t| t == want)
-                    {
-                        return true;
-                    }
+        ) && let Some(params) = n.child_by_field_name("parameters")
+        {
+            let text = node_text(&params, source);
+            // Word-boundary check: `exports` as a whole parameter name, not
+            // a substring of `myExports`.
+            for want in ["exports", "module"] {
+                if text
+                    .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                    .any(|t| t == want)
+                {
+                    return true;
                 }
             }
         }

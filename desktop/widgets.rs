@@ -1,11 +1,11 @@
 //! The controls Huda repeats: a grouped section of rows, status that never relies on color alone,
 //! buttons with one meaning each, and a small vector icon set that shares one stroke.
-use crate::theme::{self, Palette, CORNER, SECTION_CORNER};
+use crate::theme::{self, CORNER, Palette, SECTION_CORNER};
 use eframe::egui::{
-    self,
-    accesskit::{Live, Role},
-    pos2, vec2, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, RichText, Sense, Shape,
+    self, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, RichText, Sense, Shape,
     Stroke, Ui, Vec2, Widget, WidgetInfo,
+    accesskit::{Live, Role},
+    pos2, vec2,
 };
 
 /// Sections end short of a scroll area's edge, where its bar appears over the content.

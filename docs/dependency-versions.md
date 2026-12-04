@@ -18,32 +18,34 @@ by the [2026-11-13 security update](#2026-11-13-security-update). After the
 [2026-11-13 compatible updates](#2026-11-13-compatible-updates) three warnings remain, listed
 there. RUSTSEC-2026-0592, published later against `url`, is fixed by the
 [2026-12-04 security update](#2026-12-04-security-update), which lists the four warnings that
-remain. This is a tool finding, not a security certification.
+remain. The same day the lock was resolved from scratch for the
+[2026-12-04 upgrade](#2026-12-04-upgrade); three of those warnings remain. This is a tool finding,
+not a security certification.
 
 ## Required desktop and shared stack
 
 | Component | Selected version | Primary reference |
 |---|---|---|
-| Rust | 1.100.0 | https://doc.rust-lang.org/std/ |
-| auto-launch | 0.6.0 | https://docs.rs/auto-launch/latest/auto_launch/ |
-| tray-icon | 0.26.1 | https://docs.rs/tray-icon/latest/tray_icon/ |
-| eframe/egui | 0.37.0, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.37.0/eframe/trait.App.html |
+| Rust | 1.100.1, edition 2024 | https://doc.rust-lang.org/std/ |
+| auto-launch | 0.6.1 | https://docs.rs/auto-launch/latest/auto_launch/ |
+| tray-icon | 0.28.0 | https://docs.rs/tray-icon/latest/tray_icon/ |
+| eframe/egui | 0.38.0, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.0/eframe/trait.App.html |
 | reqwest | 0.13.5 | https://docs.rs/reqwest/latest/reqwest/ |
 | keyring | 4.2.0, `v1` facade | https://docs.rs/keyring/latest/keyring/v1/ |
-| rusqlite | 0.42.0, bundling SQLite 3.54.1 | https://docs.rs/rusqlite/latest/rusqlite/ |
+| rusqlite | 0.43.0, bundling SQLite 3.54.1 | https://docs.rs/rusqlite/latest/rusqlite/ |
 | serde / serde_json | 1.0.229 / 1.0.154 | https://docs.rs/serde/latest/serde/ · https://docs.rs/serde_json/latest/serde_json/ |
-| blake3 / sha2 | 1.8.7 / 0.11.1 | https://docs.rs/blake3/latest/blake3/ · https://docs.rs/sha2/latest/sha2/ |
-| getrandom / clap | 0.4.3 / 4.6.7 | https://docs.rs/getrandom/latest/getrandom/ · https://docs.rs/clap/latest/clap/ |
+| blake3 / sha2 | 1.8.9 / 0.11.3 | https://docs.rs/blake3/latest/blake3/ · https://docs.rs/sha2/latest/sha2/ |
+| getrandom / clap | 0.4.3 / 4.6.10 | https://docs.rs/getrandom/latest/getrandom/ · https://docs.rs/clap/latest/clap/ |
 | schemars / httparse | 1.2.3 / 1.10.1 | https://docs.rs/schemars/latest/schemars/ · https://docs.rs/httparse/latest/httparse/ |
-| jsonc-parser / toml_edit | 0.34.0 / 0.25.19 | https://docs.rs/jsonc-parser/latest/jsonc_parser/ · https://docs.rs/toml_edit/latest/toml_edit/ |
-| Windows bindings / resources | windows-sys 0.61.2 / winresource 0.1.34 | https://docs.rs/windows-sys/latest/windows_sys/ · https://docs.rs/winresource/latest/winresource/ |
+| jsonc-parser / toml_edit | 0.34.2 / 0.25.21 | https://docs.rs/jsonc-parser/latest/jsonc_parser/ · https://docs.rs/toml_edit/latest/toml_edit/ |
+| Windows bindings / resources | windows-sys 0.101.0 / winresource 0.1.34 | https://docs.rs/windows-sys/latest/windows_sys/ · https://docs.rs/winresource/latest/winresource/ |
 | Test fixtures | tempfile 3.27.0 | https://docs.rs/tempfile/latest/tempfile/ |
 | Optional `code-adapter` parser | tree-sitter 0.27.2 (grammars below) | https://github.com/tree-sitter/tree-sitter/releases/tag/v0.27.2 |
 | CI Python | 3.15.2 | https://www.python.org/ |
 | Windows installer compiler | Inno Setup 7.1.1 | https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1 |
 
-The source accepts Python >=3.11 for developer scripts; the CI runtime selects 3.15.2, the
-current stable release (see
+The developer scripts need Python 3.13 or later; `.python-version` names 3.15.2, the current
+stable release, which the release workflow installs (see
 [2026-11-13 CI and build tools](#2026-11-13-ci-and-build-tools)). Linux retains Ubuntu 24.04 as an explicit
 ABI baseline, not a claim it is the latest Ubuntu distribution. Runner labels are selected
 for native architecture, not merely an unqualified `-latest` string.
@@ -51,9 +53,9 @@ for native architecture, not merely an unqualified `-latest` string.
 Exact dependency pins satisfy the requested minimum auto-launch/tray versions while avoiding
 unreviewed future breaking changes. The optional `code-adapter` grammars are **not required by
 the shipped desktop feature set**; they use compatible ranges at their current release lines:
-javascript, go, python and css 0.25.0, c 0.24.2, php 0.25.1, bash 0.25.1, swift 0.7.4,
+javascript, go, python and css 0.25.0, c 0.24.2, php 0.25.2, bash 0.25.1, swift 0.7.4,
 markdown 0.5.4, dart-orchard 0.7.1, typescript 0.23.2, rust 0.24.2, java 0.23.5, cpp 0.23.4,
-html 0.23.2, c-sharp 0.23.5, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
+html 0.23.2, c-sharp 0.24.0, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
 `anyhow` retain compatible ranges which the real lock must resolve. The package/MCP/OpenAPI/schema version contracts are
 not dependency-update knobs; product version is 1.3.0, MCP 2026-07-28 and OpenAPI 3.1.2.
 
@@ -459,11 +461,121 @@ Source findings (the crates' own diffs, 2.5.8 → 2.5.9 and 1.2.2 → 1.2.3):
   string instead of panicking; Huda reaches it only through `query_pairs_mut`, which passes a
   valid position.
 
-`make ci` passed with Rust 1.100.0 on native `aarch64-apple-darwin`: 150 default, 149 headless
+`make ci` passed on native `aarch64-apple-darwin`: 150 default, 149 headless
 and 502 all-feature library tests, with the desktop and integration tests;
-`desktop-file-validate` was not installed and did not run. `make security` passed: gitleaks
+`desktop-file-validate` was not installed and did not run. Correction: that run used Homebrew's
+Rust 1.100.1, which came first on `PATH`, not the pinned 1.100.0; `make ci` now refuses a `rustc`
+other than the pinned one. `make security` passed: gitleaks
 found no leak in the history, trivy no vulnerability, and actionlint and zizmor no finding.
 `cargo audit` reports no vulnerability and four warnings: the unmaintained **zbus_names** 4.3.5,
 **zvariant** 5.15.1 and **zvariant_derive** 5.15.1 (RUSTSEC-2026-0371, -0370 and -0372, under
 the Linux tray and accessibility bus, as before), and **pin-project-lite** 0.2.17, yanked since
 the 2026-11-13 update and left as it is here.
+
+## 2026-12-04 upgrade
+
+A fresh start: `target/` and `Cargo.lock` were deleted. Every direct dependency was checked
+against crates.io with `cargo info`. Cargo 1.100.1 then resolved the lock from scratch: 570
+entries, lock format 4, `cargo metadata --locked` clean.
+
+**Toolchain and edition.**
+- `rust-toolchain.toml` pins Rust 1.100.1 (was 1.100.0).
+- The crate moves to edition 2024 with `rust-version = "1.100"`.
+- rustfmt's 2024 style reformatted 66 files.
+- Clippy turned 111 nested `if let` blocks into let chains and removed four `let x = …; x`
+  tails.
+- Edition 2024 drops a tail expression's temporaries before the block's locals. Each of the four
+  places it warned about was reviewed:
+  - `JobSlot` now releases its counter after the cancellation lock rather than under it.
+  - The other three drop nothing that another value depends on.
+- Rust 1.100 APIs replace hand-written code:
+  - `core::mem::DropGuard` replaces the client-slot guards of the IPC and REST listeners.
+  - `str::trim_prefix` / `trim_suffix` replace six `strip_…(…).unwrap_or(…)` uses.
+  - `Vec::from_fn` builds the graph tests' fixtures.
+- Huda has no `Infallible` to replace with `!`, and no boolean flip for `bool::toggle`.
+
+**Version strings and lints.**
+- Exact pins keep their `=` and move to the current release.
+- The plain grammar requirements are written as major or `0.minor` ranges: c-sharp `0.24`,
+  kotlin-ng `1`, ruby `0.23`, php `0.25`, swift `0.7`, dart-orchard `0.7`, bash `0.25` and
+  json `0.24`.
+- `libc` stays `0.2`, because its 1.0 is still an alpha.
+- `[lints.cargo] unused_dependencies = "warn"` is on. It reports nothing, and neither does
+  cargo-machete.
+- The rules are kept in
+  [`.agents/skills/dependency-and-runtime-standards`](../.agents/skills/dependency-and-runtime-standards/SKILL.md).
+
+**Release-note findings for the breaking upgrades.**
+- **eframe/egui 0.37.0 → 0.38.0**
+  - `Visuals::code_bg_color` became `Visuals::code.bg_color`, part of a new `CodeVisuals`.
+    Inline code is now padded and rounded.
+  - `CollapsingHeader` takes atoms; the results view's `format!` title converts unchanged.
+  - Grids are striped by default, but Huda draws no `Grid`.
+  - Single-line text fields centre their text vertically.
+  - The `accesskit`, `clipboard`, `default_fonts`, `glow`, `x11` and `wayland` features are
+    unchanged. The MSRV is 1.95.
+- **tray-icon 0.26.1 → 0.28.0 (muda 0.21.2 → 0.22.1)**
+  - `MenuEvent::set_event_handler` takes an `Arc` handler and returns the previous one. The tray
+    passes `Arc::new(…)` and clears it with `None`.
+  - An RGBA icon is still scaled to the menu-bar height on macOS, so the tray icon looks the
+    same.
+  - The `ksni` feature is unchanged.
+- **rusqlite 0.42.0 → 0.43.0**
+  - SQLite stays 3.54.1 (libsqlite3-sys 0.40.0).
+  - Empty or comment-only SQL is now rejected. Huda runs no such statement.
+  - The four use-after-free fixes are in the session, column-metadata and array APIs, which
+    Huda's features (`bundled`, `backup`, `limits`, `fallible_uint`) don't enable.
+- **auto-launch 0.6.0 → 0.6.1**
+  - It now escapes the path in the LaunchAgent plist, quotes each XDG `Exec` argument and quotes
+    the executable in the Windows Run value. Huda's own quoting is removed, because on Linux it
+    would have been quoted twice.
+  - macOS paths with `&`, `<`, `>`, `"` or `'` are no longer rejected. The crate's own test of
+    that escaping, which checks the generated plist with Apple's `plutil`, passed natively here.
+  - The Linux escape and field-code characters stay rejected until auto-launch's escaping of
+    them is qualified on Linux.
+  - The Windows Run value is unchanged (`"<path>" --background`), so the uninstaller's match
+    still applies.
+  - `is_enabled` still only checks that the entry exists
+    ([open decision 3](open-decisions.md#3-login-entry-for-a-moved-application)).
+- **windows-sys 0.61.2 → 0.101.0**
+  - The bindings were regenerated for Rust 2024 with updated linking. Its MSRV is 1.85.
+  - All nine features Huda enables still exist, and so does every function and constant it
+    imports (checked in the crate source).
+  - It is not compiled here; the release workflow's Windows checks are its first build.
+- **tree-sitter-c-sharp 0.23.5 → 0.24.0**
+  - C# 14 extension declarations and file-based app directives now parse.
+  - Some code parses to a different tree.
+  - The node kinds Huda reads (declarations, `using` directives, local functions) still exist.
+    The C# parser and relation tests pass.
+
+**Compatible updates.**
+- Direct dependencies: blake3 1.8.9, sha2 0.11.3, clap 4.6.10, jsonc-parser 0.34.2 and
+  toml_edit 0.25.21.
+- Under them, among others: rustls 0.23.48, hyper 1.13.0, http 1.6.0, cc 1.13.0, zerocopy 0.8.66
+  and pin-project-lite 0.2.19, which replaces the yanked 0.2.17.
+
+**Python.**
+- The developer scripts need Python 3.13 or later. [`.python-version`](../.python-version) names
+  3.15.2, the Python the release uses.
+- `make` and `./dev.sh` use that Python when it is installed. `make ci` refuses an older Python,
+  and a `rustc` other than the pinned one.
+- `from __future__ import annotations` is gone.
+- `check_sqlite.py` closes its backup connection.
+- Packaging and the smoke test read the target directory from `cargo metadata`.
+- Ruff, mypy and pytest are not installed here. The scripts are checked by running them, with
+  `-W error -X dev` on 3.13 and 3.15.
+
+**Verification.**
+- `make ci` passed with the pinned Rust 1.100.1 on native `aarch64-apple-darwin`:
+  - formatting and strict Clippy on all targets and features;
+  - the source, SQLite and desktop-asset checks on Python 3.15.2;
+  - 150 default, 149 headless and 502 all-feature library tests, with the 61 desktop tests and
+    the integration tests.
+- `desktop-file-validate` is not installed, so it did not run.
+- `make security` passed: gitleaks found no leak, trivy found no vulnerability, and actionlint and
+  zizmor found nothing.
+- `cargo audit` (1597 advisories) reports no vulnerability and three warnings: the unmaintained
+  **zbus_names** 4.3.5, **zvariant** 5.15.1 and **zvariant_derive** 5.15.1. They are
+  RUSTSEC-2026-0371, -0370 and -0372, under the Linux tray and accessibility bus.
+- Windows, Linux and Intel macOS were not built here. The release workflow's `checks` job is
+  their first build with this lock.

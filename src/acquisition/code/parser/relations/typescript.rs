@@ -13,9 +13,9 @@
 //! naturally excluded. JavaScript has no type annotations, so this is a no-op
 //! there — the gate is `language == "typescript" || language == "tsx"`.
 
-use super::super::{node_text, NamedChildAt};
-use super::helpers::MAX_SUBTREE_DEPTH;
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
+use super::helpers::MAX_SUBTREE_DEPTH;
 use crate::acquisition::code::semantics::REL_REFERENCES;
 
 /// Emit a `references` edge for a `type_identifier` used in type position.
@@ -202,10 +202,10 @@ fn collect_js_var_names(
     if depth > MAX_SUBTREE_DEPTH {
         return;
     }
-    if node.kind() == "variable_declarator" {
-        if let Some(name) = node.child_by_field_name("name") {
-            collect_js_param_idents(&name, source, out, 0);
-        }
+    if node.kind() == "variable_declarator"
+        && let Some(name) = node.child_by_field_name("name")
+    {
+        collect_js_param_idents(&name, source, out, 0);
     }
     for i in 0..node.named_child_count() {
         if let Some(child) = node.named_child_at(i) {

@@ -28,9 +28,9 @@
 //! GO_TYPE_REFERENCE_NOISE — otherwise `var x int` would emit a reference to
 //! `int`.
 
-use super::super::{node_text, NamedChildAt};
-use super::helpers::MAX_SUBTREE_DEPTH;
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
+use super::helpers::MAX_SUBTREE_DEPTH;
 use crate::acquisition::code::semantics::{GO_TYPE_REFERENCE_NOISE, REL_INHERITS, REL_REFERENCES};
 
 /// Emit a `references` edge for a `type_identifier` used in type position. Skips
@@ -120,10 +120,10 @@ pub(super) fn extract_go_inheritance(
                     if field.child_by_field_name("name").is_some() {
                         continue;
                     }
-                    if let Some(ty) = field.child_by_field_name("type") {
-                        if let Some(p) = go_embedded_type_name(&ty, source) {
-                            parents.push(p);
-                        }
+                    if let Some(ty) = field.child_by_field_name("type")
+                        && let Some(p) = go_embedded_type_name(&ty, source)
+                    {
+                        parents.push(p);
                     }
                 }
             }
@@ -145,10 +145,10 @@ pub(super) fn extract_go_inheritance(
                 if elem.named_child_count() != 1 {
                     continue;
                 }
-                if let Some(ty) = elem.named_child(0) {
-                    if let Some(p) = go_embedded_type_name(&ty, source) {
-                        parents.push(p);
-                    }
+                if let Some(ty) = elem.named_child(0)
+                    && let Some(p) = go_embedded_type_name(&ty, source)
+                {
+                    parents.push(p);
                 }
             }
         }

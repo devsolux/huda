@@ -384,16 +384,14 @@ pub(crate) mod tests {
 
     #[test]
     fn past_the_node_bound_the_rest_is_counted_not_drawn() {
-        let relations: Vec<Value> = (0..200)
-            .map(|i| {
-                relation(
-                    &format!("relation:{i}"),
-                    "core:KNOWS@1",
-                    json!({"a": [party(&format!("entity:{i}a"))], "b": [party(&format!("entity:{i}b"))]}),
-                    "positive",
-                )
-            })
-            .collect();
+        let relations = Vec::from_fn(200, |i| {
+            relation(
+                &format!("relation:{i}"),
+                "core:KNOWS@1",
+                json!({"a": [party(&format!("entity:{i}a"))], "b": [party(&format!("entity:{i}b"))]}),
+                "positive",
+            )
+        });
         let model = Model::of(&json!({"entities": [], "relations": relations})).unwrap();
         assert!(model.nodes.len() <= MAX_NODES);
         assert_eq!(model.relations() + model.hidden_relations, 200);

@@ -212,7 +212,7 @@ fn visuals(base: Visuals, palette: &Palette) -> Visuals {
     visuals.window_corner_radius = CornerRadius::same(12);
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.control_hover;
-    visuals.code_bg_color = palette.control_hover;
+    visuals.code.bg_color = palette.control_hover;
     visuals.weak_text_color = Some(palette.tertiary);
     visuals.hyperlink_color = palette.accent_text;
     visuals.warn_fg_color = palette.warning;

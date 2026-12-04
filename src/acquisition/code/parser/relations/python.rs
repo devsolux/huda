@@ -25,9 +25,9 @@
 //!   (already an inherits edge);
 //! - value identifiers, attribute reads, call names.
 
-use super::super::{node_text, NamedChildAt};
-use super::helpers::MAX_SUBTREE_DEPTH;
+use super::super::{NamedChildAt, node_text};
 use super::ParsedRelation;
+use super::helpers::MAX_SUBTREE_DEPTH;
 use crate::acquisition::code::semantics::{PYTHON_TYPE_REFERENCE_NOISE, REL_REFERENCES};
 
 /// True if `node` is the type NAME of an annotation, i.e. it sits in a position
@@ -52,20 +52,19 @@ fn is_annotation_type_name(node: &tree_sitter::Node) -> bool {
     // `attribute` field of an `attribute` node. It is an annotation type only if
     // that `attribute` is itself directly under a `type` node (not a value read
     // like `u.account`, whose `attribute` parent is under a return/expression).
-    if let Some(parent) = node.parent() {
-        if parent.kind() == "attribute" {
-            // Only the tail (`attribute` field) is the type name; the `object`
-            // segment (`mod`) is a module path, not a project type usage.
-            let is_tail =
-                parent.child_by_field_name("attribute").map(|n| n.id()) == Some(node.id());
-            if !is_tail {
-                return false;
-            }
-            return parent
-                .parent()
-                .map(|gp| gp.kind() == "type")
-                .unwrap_or(false);
+    if let Some(parent) = node.parent()
+        && parent.kind() == "attribute"
+    {
+        // Only the tail (`attribute` field) is the type name; the `object`
+        // segment (`mod`) is a module path, not a project type usage.
+        let is_tail = parent.child_by_field_name("attribute").map(|n| n.id()) == Some(node.id());
+        if !is_tail {
+            return false;
         }
+        return parent
+            .parent()
+            .map(|gp| gp.kind() == "type")
+            .unwrap_or(false);
     }
 
     // Walk up through type-structural wrappers only. Stop (return false) the
@@ -269,10 +268,10 @@ fn collect_py_local_targets(
     if depth > MAX_SUBTREE_DEPTH {
         return;
     }
-    if matches!(node.kind(), "assignment" | "for_statement") {
-        if let Some(l) = node.child_by_field_name("left") {
-            collect_py_idents(&l, source, out, 0);
-        }
+    if matches!(node.kind(), "assignment" | "for_statement")
+        && let Some(l) = node.child_by_field_name("left")
+    {
+        collect_py_idents(&l, source, out, 0);
     }
     for i in 0..node.named_child_count() {
         if let Some(child) = node.named_child_at(i) {
@@ -395,10 +394,10 @@ pub(super) fn infer_python_super_type(
         .child_by_field_name("name")
         .map(|n| node_text(&n, source));
     let args = object.child_by_field_name("arguments")?;
-    if let Some(named) = args.named_child(0) {
-        if Some(node_text(&named, source)) != class_name {
-            return None;
-        }
+    if let Some(named) = args.named_child(0)
+        && Some(node_text(&named, source)) != class_name
+    {
+        return None;
     }
     let bases = class.child_by_field_name("superclasses")?;
     let first = bases.named_child(0)?;
@@ -424,13 +423,13 @@ fn py_method_class<'a>(
             return None; // class body code, not inside a method
         }
         // `lambda self: self.f()` binds its own `self`.
-        if n.kind() == "lambda" {
-            if let (Some(r), Some(params)) = (receiver, n.child_by_field_name("parameters")) {
-                let mut ids = std::collections::HashSet::new();
-                collect_py_idents(&params, source, &mut ids, 0);
-                if ids.contains(r) {
-                    return None;
-                }
+        if n.kind() == "lambda"
+            && let (Some(r), Some(params)) = (receiver, n.child_by_field_name("parameters"))
+        {
+            let mut ids = std::collections::HashSet::new();
+            collect_py_idents(&params, source, &mut ids, 0);
+            if ids.contains(r) {
+                return None;
             }
         }
         if n.kind() == "function_definition" {
@@ -520,10 +519,10 @@ fn py_param_annotation_type(func: &tree_sitter::Node, recv: &str, source: &str) 
             }
             _ => continue,
         };
-        if let (Some(name), Some(ty)) = (name_node, type_node) {
-            if node_text(&name, source) == recv {
-                return py_annotation_type_name(&ty, source);
-            }
+        if let (Some(name), Some(ty)) = (name_node, type_node)
+            && node_text(&name, source) == recv
+        {
+            return py_annotation_type_name(&ty, source);
         }
     }
     None
@@ -563,14 +562,13 @@ fn collect_py_recv_assignment_rhs<'a>(
     if depth > MAX_SUBTREE_DEPTH {
         return;
     }
-    if node.kind() == "assignment" {
-        if let Some(left) = node.child_by_field_name("left") {
-            if left.kind() == "identifier" && node_text(&left, source) == recv {
-                if let Some(right) = node.child_by_field_name("right") {
-                    out.push(right);
-                }
-            }
-        }
+    if node.kind() == "assignment"
+        && let Some(left) = node.child_by_field_name("left")
+        && left.kind() == "identifier"
+        && node_text(&left, source) == recv
+        && let Some(right) = node.child_by_field_name("right")
+    {
+        out.push(right);
     }
     for i in 0..node.named_child_count() {
         if let Some(child) = node.named_child_at(i) {

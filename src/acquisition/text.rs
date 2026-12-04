@@ -1,8 +1,8 @@
 //! A typed semantic extraction proposal. No ACL, registry, egress or publishing authority.
 use super::admission::ExtractedData;
 use crate::answer::llm::{LocalLlm, ModelUse};
-use crate::error::{require, Error, Result};
-use crate::relation::{query::EntityView, RelationType, RoleValue};
+use crate::error::{Error, Result, require};
+use crate::relation::{RelationType, RoleValue, query::EntityView};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 

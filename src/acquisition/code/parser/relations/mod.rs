@@ -39,7 +39,7 @@
 //! is what keeps that equivalent.
 
 use super::lang_config::LanguageConfig;
-use super::{node_text, NamedChildAt};
+use super::{NamedChildAt, node_text};
 use crate::acquisition::code::semantics::MAX_RELATION_DEPTH;
 #[cfg(test)]
 use crate::acquisition::code::semantics::REL_IMPORTS;
@@ -58,7 +58,7 @@ mod member;
 pub(crate) use member::js_member_root_is_api;
 mod python;
 mod receiver;
-pub use receiver::{cpp_class_fields, CppField};
+pub use receiver::{CppField, cpp_class_fields};
 mod routes;
 mod rust;
 mod rust_impls;
@@ -221,7 +221,7 @@ pub fn extract_relations_from_tree(
 ///
 /// Parenthesized / receiver calls are already handled by the `"call"` arm.
 mod ruby_bare_calls {
-    use super::{node_text, ParsedRelation};
+    use super::{ParsedRelation, node_text};
     use crate::acquisition::code::semantics::REL_CALLS;
     use std::collections::HashSet;
     use tree_sitter::Node;
@@ -237,10 +237,8 @@ mod ruby_bare_calls {
         let is_method = matches!(scope_root.kind(), "method" | "singleton_method");
         // Method parameters are locals.
         let mut bound: HashSet<&'a str> = HashSet::new();
-        if is_method {
-            if let Some(params) = scope_root.child_by_field_name("parameters") {
-                collect_idents(params, source, &mut bound);
-            }
+        if is_method && let Some(params) = scope_root.child_by_field_name("parameters") {
+            collect_idents(params, source, &mut bound);
         }
         let body = if is_method {
             scope_root.child_by_field_name("body")
@@ -806,10 +804,10 @@ fn walk_for_relations(
     // off `decorated_definition`, while Express and axum spell it as a call and
     // are reached through `CALL_PASSES`. One arm for one language is not a table
     // yet — it is a row waiting for a second language to justify the shape.
-    if kind == "decorated_definition" {
-        if let Some(route_rel) = extract_python_route(&node, source) {
-            results.push(route_rel);
-        }
+    if kind == "decorated_definition"
+        && let Some(route_rel) = extract_python_route(&node, source)
+    {
+        results.push(route_rel);
     }
 
     // Determine class context for children: when entering a class body,
@@ -886,10 +884,10 @@ fn cpp_declarator_name(node: &tree_sitter::Node, source: &str, depth: usize) -> 
             .map(|d| node_text(&d, source).to_string());
     }
     for i in 0..node.named_child_count() {
-        if let Some(child) = node.named_child_at(i) {
-            if let Some(name) = cpp_declarator_name(&child, source, depth + 1) {
-                return Some(name);
-            }
+        if let Some(child) = node.named_child_at(i)
+            && let Some(name) = cpp_declarator_name(&child, source, depth + 1)
+        {
+            return Some(name);
         }
     }
     None

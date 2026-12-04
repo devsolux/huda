@@ -1,7 +1,7 @@
 //! Fixed read-only Wikimedia endpoints; no arbitrary URL executor, redirects or crawling.
 use super::{PropertyMetadata, ProviderPolicy};
 use crate::acquisition::admission::Capture;
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use crate::relation::{canonical_bytes, now_ms, sha256_hex, text};
 use crate::runtime::Profile;
 use reqwest::blocking::Client;
@@ -125,7 +125,7 @@ impl Wikimedia {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(std::sync::TryLockError::Poisoned(_)) => {
-                    return Err(Error::new("INTERNAL_ERROR", "Provider limiter unavailable"))
+                    return Err(Error::new("INTERNAL_ERROR", "Provider limiter unavailable"));
                 }
             }
         };

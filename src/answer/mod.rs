@@ -1,8 +1,8 @@
 pub mod context;
 pub mod llm;
 
-use crate::error::{require, Error, Result};
-use crate::relation::{self, condition::Facts, query::*, Literal, Modality};
+use crate::error::{Error, Result, require};
+use crate::relation::{self, Literal, Modality, condition::Facts, query::*};
 use context::RelationReference;
 use llm::{LocalLlm, ModelUse};
 use schemars::JsonSchema;

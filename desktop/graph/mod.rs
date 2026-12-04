@@ -9,8 +9,8 @@ use crate::results;
 use crate::theme::{self, Palette};
 use crate::widgets;
 use eframe::egui::{
-    self, accesskit, vec2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Key,
-    Pos2, Rect, Role, Scene, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo,
+    self, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Key, Pos2, Rect, Role,
+    Scene, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, accesskit, vec2,
 };
 use layout::Layout;
 use model::{Kind, Model};
@@ -156,10 +156,10 @@ impl Graph {
     /// The same graph grown by an expansion: what was there keeps its place and selection.
     pub fn update(&mut self, value: &Value) {
         self.model = Model::of(value).unwrap_or_default();
-        if let Some(key) = &self.selected {
-            if self.model.find(key).is_none() {
-                self.selected = None;
-            }
+        if let Some(key) = &self.selected
+            && self.model.find(key).is_none()
+        {
+            self.selected = None;
         }
         self.changed = true;
     }

@@ -2,7 +2,7 @@
 //! client's file holds and speaks to it as a client does. No client, Core, model or OS secret
 //! store is involved: `server/discover` and refused handshakes need none of them.
 #![cfg(target_os = "macos")]
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -118,10 +118,12 @@ fn nothing_changes_without_yes() {
     fs::create_dir_all(home.path(".cursor")).unwrap();
     let shown = home.json(&["mcp", "clients", "connect", "cursor"]);
     assert_eq!(shown["applied"], false);
-    assert!(shown["preview"]["entry"]
-        .as_str()
-        .unwrap()
-        .contains("--client"));
+    assert!(
+        shown["preview"]["entry"]
+            .as_str()
+            .unwrap()
+            .contains("--client")
+    );
     assert!(!home.path(".cursor/mcp.json").exists());
     assert_eq!(home.row("cursor")["state"], "available");
 }

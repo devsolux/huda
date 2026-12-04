@@ -1,5 +1,5 @@
 //! Admission DTOs are separate from model output. Source policies are privileged user actions.
-use crate::error::{require, Error, Result};
+use crate::error::{Error, Result, require};
 use crate::relation::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -142,7 +142,9 @@ impl IngestRequest {
         if !matches!(self.payload, SourcePayload::Relations { .. })
             && self.coverage_complete_for_scope
         {
-            return Err(Error::invalid("Semantic/code extraction is partial-additive; it cannot attest complete scope coverage"));
+            return Err(Error::invalid(
+                "Semantic/code extraction is partial-additive; it cannot attest complete scope coverage",
+            ));
         }
         require(
             canonical_bytes(&self.payload)?.len() <= crate::MAX_SOURCE_BYTES,

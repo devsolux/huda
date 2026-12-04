@@ -1,9 +1,9 @@
 //! Request authentication is independent of model/context content.
 use super::Profile;
-use crate::error::{require, Error, Result};
-use crate::relation::{identifier, random_id, Caller};
-use crate::storage::{audit, audit_as, tick, Store};
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use crate::error::{Error, Result, require};
+use crate::relation::{Caller, identifier, random_id};
+use crate::storage::{Store, audit, audit_as, tick};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -346,12 +346,24 @@ fn store_error(fault: Fault, saving: bool) -> Error {
         "AUTH_REQUIRED"
     };
     let message = match (fault, saving) {
-        (Fault::Refused, false) => "The OS secret store refused access to Huda's credential. Unlock it, or allow Huda when the system asks, then try again",
-        (Fault::Refused, true) => "The OS secret store refused to save Huda's credential. Unlock it, or allow Huda when the system asks, then try again",
-        (Fault::Failed, false) => "The OS secret store could not read Huda's credential. Make sure it is running and unlocked, then try again",
-        (Fault::Failed, true) => "The OS secret store could not save Huda's credential. Make sure it is running and unlocked, then try again",
-        (Fault::Unavailable, _) => "No OS secret store is available in this session, and Huda keeps credentials nowhere else. Use the macOS Keychain, Windows Credential Manager, or on Linux a Secret Service such as GNOME Keyring or KWallet",
-        (Fault::NotBuilt, _) => "This build has no OS secret store support. Build with the os-secrets feature to use native clients",
+        (Fault::Refused, false) => {
+            "The OS secret store refused access to Huda's credential. Unlock it, or allow Huda when the system asks, then try again"
+        }
+        (Fault::Refused, true) => {
+            "The OS secret store refused to save Huda's credential. Unlock it, or allow Huda when the system asks, then try again"
+        }
+        (Fault::Failed, false) => {
+            "The OS secret store could not read Huda's credential. Make sure it is running and unlocked, then try again"
+        }
+        (Fault::Failed, true) => {
+            "The OS secret store could not save Huda's credential. Make sure it is running and unlocked, then try again"
+        }
+        (Fault::Unavailable, _) => {
+            "No OS secret store is available in this session, and Huda keeps credentials nowhere else. Use the macOS Keychain, Windows Credential Manager, or on Linux a Secret Service such as GNOME Keyring or KWallet"
+        }
+        (Fault::NotBuilt, _) => {
+            "This build has no OS secret store support. Build with the os-secrets feature to use native clients"
+        }
     };
     Error::new(code, message)
 }
@@ -481,7 +493,9 @@ fn missing(profile: &Profile, actor: &str) -> Error {
     if profile.database().exists() {
         Error::new(
             "AUTH_REQUIRED",
-            &format!("The OS secret store holds no {actor} credential for this profile. Restore access with huda credentials restore, or with Restore Access in the desktop"),
+            &format!(
+                "The OS secret store holds no {actor} credential for this profile. Restore access with huda credentials restore, or with Restore Access in the desktop"
+            ),
         )
     } else {
         Error::new(
@@ -601,11 +615,13 @@ mod tests {
         let restored = restore_access(&mut store, &profile).unwrap();
         assert!(restored.initialized);
         let token = memory::stored(&profile, "owner").unwrap();
-        assert!(store
-            .authenticate(&token)
-            .unwrap()
-            .permissions
-            .contains("admin"));
+        assert!(
+            store
+                .authenticate(&token)
+                .unwrap()
+                .permissions
+                .contains("admin")
+        );
     }
 
     #[test]

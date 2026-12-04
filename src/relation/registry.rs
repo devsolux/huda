@@ -1,9 +1,9 @@
 //! Versioned, deterministic type validation; no inferred global ontology mappings.
 use super::condition::Condition;
 use super::model::*;
-use crate::error::{require, Error, Result};
-use crate::storage::{audit, tick, Store};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use crate::error::{Error, Result, require};
+use crate::storage::{Store, audit, tick};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn validate_type(ty: &RelationType) -> Result<()> {
