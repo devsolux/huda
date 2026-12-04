@@ -186,14 +186,14 @@ ci-push: require-repo
 # only on GitHub. The runner is Docker's official Node image (git, GNU make, Python 3, Node);
 # uploaded artifacts go to target/act-artifacts. With Docker Desktop on macOS, act's artifact
 # server cannot be reached from the container, so the job's last step (upload-artifact) fails
-# there; the steps before it are the check.
+# there; the steps before it are the check. `--rm` removes the job's container after a failure.
 ACT_IMAGE ?= node:24-trixie
 act: ## Run the release preflight job locally with act (Docker, linux/amd64)
 	@command -v act >/dev/null 2>&1 || { echo "error: act is required (brew install act)"; exit 1; }
 	@docker info >/dev/null 2>&1 || { echo "error: Docker is not running"; exit 1; }
 	act workflow_dispatch -W .github/workflows/release.yml -j preflight \
 		--container-architecture linux/amd64 -P ubuntu-24.04=$(ACT_IMAGE) \
-		--artifact-server-path target/act-artifacts
+		--artifact-server-path target/act-artifacts --rm
 
 # A scheduled audit runs here, never as a scheduled workflow: launchd runs `make audit` daily and
 # posts a notification when it fails. Logs: ~/Library/Logs/huda-audit.log.
