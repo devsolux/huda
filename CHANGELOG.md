@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Operating-system signing in the release workflow, from the credentials in a new `signing`
+  environment: Developer ID with the hardened runtime, notarization and a stapled ticket for
+  the macOS packages, and Authenticode for the Windows executables, Setup and its uninstaller.
+  A platform whose credentials are empty falls back to an ad-hoc signature (macOS) or none
+  (Windows), and Sigstore cosign still signs every package either way; credentials that are
+  only partly set fail the run. `build-info.json` records whether a package is signed and
+  notarized, and the run's summary names each target's signature. `make github-signing-env`
+  creates the environment, which only `main` and tags `v*` may use. See
+  `docs/desktop-build.md`, Operating-system signing.
+
 ### Changed
 
 - The `desktop.yml` workflow is replaced by `release.yml`, the only workflow. A release is now
@@ -9,6 +21,10 @@
   builds, packages and signs them, and publishes the GitHub release with this file's section as
   notes. Started by hand it is a dry run that publishes nothing. Sigstore identities of later
   releases name `release.yml`.
+- The release packages in a new `package` job on a fresh runner: the build job hands it only
+  its two smoke-tested binaries (`package_desktop.py --collect-binaries`, then `--binaries`), so
+  no dependency's build script runs where signing credentials are. `make check-workflows`
+  allows a workflow no stored secret but those credentials, each by name.
 - CI runs locally, so nothing on GitHub starts on a branch push, a pull request or a schedule.
   `make ci` runs `make check` (the checks the release runs on each target) together with the
   lock, native-toolchain, secret-file and unchanged-worktree checks. `make security` runs
@@ -67,8 +83,11 @@
   sha2 0.11.3, clap 4.6.10, jsonc-parser 0.34.2, toml_edit 0.25.21, rustls 0.23.48 and
   hyper 1.13.0. pin-project-lite 0.2.19 replaces the yanked 0.2.17.
 - CI and release tools: actions/setup-python v7.1.0 with Python 3.15.2, sigstore/cosign-installer
-  v4.1.3 with cosign v3.1.4, and Inno Setup 7.1.1, which fixes how 64-bit installers announce
-  checked list items to screen readers.
+  v4.1.4 with cosign v3.1.6, and Inno Setup 7.1.1, which fixes how 64-bit installers announce
+  checked list items to screen readers. cosign 3.1.6 fixes four advisories
+  (GHSA-2x42-5f92-cm4x, GHSA-vv3j-mww7-7h5p, GHSA-m887-h3mp-ww97, GHSA-8984-84r5-8mvx) in
+  container and attestation verification and in its local OCI layout; the release's
+  `sign-blob` and `verify-blob` with bundles were not affected.
 
 ## 1.3.0 — 2026-11-08
 

@@ -23,6 +23,11 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
 RestartApplications=no
+; Only when package_desktop.py signs with Authenticode: it defines the sign tool (/S) and names
+; it here, and Inno Setup then signs Setup and the uninstaller it carries.
+#ifdef SignTool
+SignTool={#SignTool}
+#endif
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

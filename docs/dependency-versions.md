@@ -67,18 +67,20 @@ not dependency-update knobs; product version is 1.3.0, MCP 2026-07-28 and OpenAP
 | actions/setup-python | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
 | actions/upload-artifact | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | actions/download-artifact | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
-| sigstore/cosign-installer | v4.1.3 | `756fe2d284c7292c4e9b62c8a28f1e5629c59532` |
+| sigstore/cosign-installer | v4.1.4 | `881c63bd87e38389154debd8331404ce7ca8a3ab` |
 
-The installer is told to install cosign **v3.1.4** (`cosign-release`), which is also its default;
-naming it keeps the choice in this repository.
+The installer is told to install cosign **v3.1.6** (`cosign-release`), one patch newer than its
+default v3.1.5; it verifies the requested release with its pinned v3.1.5 bootstrap binary, against
+the keyless and the KMS Sigstore bundles v3.1.6 publishes. Naming it keeps the choice in this
+repository.
 
 Primary references:
 - https://github.com/actions/checkout/releases/tag/v7.0.1
 - https://github.com/actions/setup-python/releases/tag/v7.1.0
 - https://github.com/actions/upload-artifact/releases/tag/v7.0.2
 - https://github.com/actions/download-artifact/releases/tag/v8.0.2
-- https://github.com/sigstore/cosign-installer/releases/tag/v4.1.3
-- https://github.com/sigstore/cosign/releases/tag/v3.1.4
+- https://github.com/sigstore/cosign-installer/releases/tag/v4.1.4
+- https://github.com/sigstore/cosign/releases/tag/v3.1.6
 - https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 
 On 2026-10-16 each pin above was checked against its repository's latest GitHub release and the
@@ -579,3 +581,44 @@ entries, lock format 4, `cargo metadata --locked` clean.
   RUSTSEC-2026-0371, -0370 and -0372, under the Linux tray and accessibility bus.
 - Windows, Linux and Intel macOS were not built here. The release workflow's `checks` job is
   their first build with this lock.
+
+## 2026-12-04 release workflow and operating-system signing
+
+Each action pin was checked against its repository's latest release and the tag's commit from
+`git ls-remote`. checkout v7.0.1, setup-python v7.1.0, upload-artifact v7.0.2 and
+download-artifact v8.0.2 are still the latest releases; so are Inno Setup 7.1.1 and Python
+3.15.2 in `actions/python-versions`.
+
+- **sigstore/cosign-installer** v4.1.3 → v4.1.4 (`881c63bd`): its default and bootstrap cosign
+  become v3.1.5, and it bumps its own setup-go.
+- **cosign** v3.1.4 → v3.1.6 for the `sign` job. 3.1.6 fixes GHSA-2x42-5f92-cm4x (a tampered
+  local OCI layout), GHSA-vv3j-mww7-7h5p and GHSA-m887-h3mp-ww97 (the old attestation format)
+  and GHSA-8984-84r5-8mvx (`cosign verify` predicate types). The job only runs
+  `sign-blob --yes --bundle` and `verify-blob` with identity, issuer and workflow-SHA checks,
+  which none of them affect. The installer verifies v3.1.6 with its v3.1.5 bootstrap against
+  both Sigstore bundles that v3.1.6 publishes (`cosign-linux-amd64.sigstore.json` and
+  `-kms.sigstore.json`).
+- **Runners** stay `macos-26`, `macos-26-intel`, `windows-2025` and `ubuntu-24.04`. `ubuntu-26.04`
+  is now `ubuntu-latest`, but the Linux build stays on 24.04, the glibc baseline of the `.deb`,
+  and actionlint 1.7.12, its latest release, does not know the 26.04 label yet.
+- **Workflow:** the build job now hands its two smoke-tested binaries to a new `package` job,
+  which packages them on a fresh runner and signs them for the operating system when the
+  `signing` environment holds the credentials (`docs/desktop-build.md`, Operating-system
+  signing). `make check-workflows` allows those credentials and no other stored secret.
+
+**Verification.**
+- `make ci` passed with the pinned Rust 1.100.1 on native `aarch64-apple-darwin`, with the
+  same test counts as the upgrade above; the desktop-asset tests now include the workflow's
+  secret and job rules and the signing-credential parsing, and pass on Python 3.13 and 3.15.2.
+- `make security` passed: gitleaks found no leak in 32 commits, trivy and `cargo audit` found no
+  vulnerability (the same three unmaintained-crate warnings), and actionlint and zizmor, with
+  its online audits, found nothing.
+- `make check-workflows` refused a copy of the workflow that reads an unlisted secret,
+  `toJSON(secrets)`, `secrets[…]` or `secrets: inherit`.
+- `package_desktop.py --sign-from-env` with empty credentials made the ad-hoc signed app here
+  (`--format app`) and named the fallback in the job summary; partly set credentials were
+  refused before anything was packaged. Here `hdiutil create` fails with "No space left on
+  device" for these debug-sized binaries with the committed script as well, so no DMG was made
+  locally.
+- Developer ID signing, notarization and Authenticode need real credentials and the macOS and
+  Windows runners; they have not run yet.

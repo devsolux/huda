@@ -84,8 +84,10 @@ evaluating it.
 - Native installation, login registration, tray, secret-store and upgrade testing is incomplete.
   So far, only an isolated desktop launch smoke test on Apple Silicon has been run.
 - The Windows named-pipe access controls are implemented but not yet natively qualified.
-- Packages are not Developer ID–signed, notarized or Authenticode-signed, so Gatekeeper and
-  SmartScreen will warn on first launch.
+- No release so far is Developer ID–signed, notarized or Authenticode-signed, so Gatekeeper and
+  SmartScreen warn on first launch. The release workflow adds these signatures once its
+  `signing` environment holds the credentials
+  ([operating-system signing](docs/desktop-build.md#operating-system-signing)).
 - MCP over HTTP, some API routes and the remote, macOS and Windows Bridge backends are incomplete.
 - Huda speaks only MCP `2026-07-28`, and Claude Code 2.1.282 still opens with `initialize`, which
   Huda refuses, so that client cannot use Huda yet. See
@@ -366,18 +368,24 @@ macOS its last step, the artifact upload, cannot reach act's artifact server and
    `CHANGELOG.md`.
 2. Runs the checks of `make ci` on all four targets, each on its own native runner, and builds
    and packages them.
-3. Signs every package and the combined `SHA256SUMS` keylessly with Sigstore cosign, then
+3. Signs the macOS packages with Developer ID and has them notarized, and signs the Windows
+   ones with Authenticode, when the `signing` environment holds those credentials. Without
+   them, macOS packages keep an ad-hoc signature and Windows ones stay unsigned
+   ([operating-system signing](docs/desktop-build.md#operating-system-signing)).
+4. Signs every package and the combined `SHA256SUMS` keylessly with Sigstore cosign, then
    verifies each signature.
-4. Publishes a GitHub release with the packages, checksums, signature bundles and the
+5. Publishes a GitHub release with the packages, checksums, signature bundles and the
    changelog section as notes, after approval in the `release` environment. It never deletes
    or replaces a release or an asset.
 
-Started by hand (`make github-workflow`) it is a dry run: steps 1 to 3, with the packages kept
+Started by hand (`make github-workflow`) it is a dry run: steps 1 to 4, with the packages kept
 as workflow artifacts and nothing published. It uses Actions minutes, so start it before a
 release, not for each change.
 
 `make github-allow-action` sets the repository to allow only the actions the workflow uses
-and to give jobs a read-only token. Actions are pinned to release commits and updated manually. See
+and to give jobs a read-only token. `make github-signing-env` creates the `signing`
+environment, which only `main` and tags `v*` may use, for the signing credentials. Actions are
+pinned to release commits and updated manually. See
 [dependency versions](docs/dependency-versions.md) for the pinned versions.
 
 ## Documentation

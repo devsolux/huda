@@ -8,6 +8,10 @@ macOS produces an ad-hoc local-test app/DMG, Windows an unsigned per-user Setup 
 ZIP, Linux a candidate Ubuntu 24.04 DEB. These are build recipes; **no binaries are included in
 the source tree**.
 
-Neither signing/notarization nor release qualification is inferred from packaging. Native tests and
-real install/upgrade/uninstall qualification remain mandatory. No release is created or
-published automatically; CI only attaches these test packages to a release a maintainer published.
+Release qualification is never inferred from packaging. Only `--sign-from-env`, which the release
+workflow passes, reads signing credentials: with complete ones the macOS app and DMG are
+Developer ID signed, notarized and stapled, and the Windows executables and Setup are
+Authenticode signed; with empty ones the defaults above stay (docs/desktop-build.md,
+Operating-system signing). Native tests and real install/upgrade/uninstall qualification remain
+mandatory. Only a tag `v<version>` pushed on `main` publishes a release, after a person approves
+it in the `release` environment.

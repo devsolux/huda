@@ -50,7 +50,15 @@ empty and carries no instruction, so a planted marker can at most raise the wind
 malformed IPC envelope is answered with a redacted error and never dispatched.
 
 Workflow permissions are read-only and actions use immutable commit pins. No workflow
-runs on pull requests or reads a stored secret, and no signing credentials exist. Only the keyless signing job
+runs on pull requests. The only stored secrets any workflow reads are the optional
+operating-system signing credentials (Developer ID, notarization, Authenticode), listed by
+name in the Makefile and enforced by `make check-workflows`. They live in the `signing`
+environment, which only `main` and tags `v*` may use, and reach only the macOS and Windows
+packaging steps of the `package` job: after every check and build, on a fresh runner where
+no dependency's build script has run, without write permissions, and only as environment
+variables of that step. The packaging script keeps them in a temporary keychain, certificate
+store entry or file that it removes afterwards, and its errors never print them. When they are
+empty the packages fall back to an ad-hoc signature or none. Only the keyless signing job
 receives `id-token: write`; it runs after every gate, checks out no code, signs only files
 listed in verified checksums and verifies each Sigstore bundle against this workflow's
 identity. A Sigstore bundle proves workflow/ref/commit provenance, not package safety. Only
@@ -59,6 +67,6 @@ the final publish job receives `contents: write`; it runs after signing, only fo
 publishes already-built packages and bundles without deleting or replacing a release. The
 read-only job token authenticates only the Inno Setup release-metadata lookup and is removed
 from the environment before that installer runs. Inno Setup is downloaded only
-inside a disposable Windows build runner and checked against its release asset digest plus
-Authenticode publisher. Native test packages are unsigned/ad-hoc, not notarized or release
-certified. Dependency/native-license and binary dependency review remain mandatory.
+inside a disposable Windows packaging runner and checked against its release asset digest plus
+Authenticode publisher. Native test packages are unsigned or ad-hoc signed and not notarized
+unless the signing credentials are set; no package is release certified. Dependency/native-license and binary dependency review remain mandatory.

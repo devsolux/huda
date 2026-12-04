@@ -13,5 +13,10 @@ An additional portable ZIP keeps both executables together.
 No startup registration or launch happens during install. The desktop registers login launch
 as `"<install dir>\huda-desktop.exe" --background` (auto-launch 0.6.1 quotes the executable in
 the Run value). Uninstall preserves all relation profile data and removes only this
-install's own matching HKCU login entry. Signing Huda,
-SmartScreen/Defender, Unicode/long paths and real install/upgrade tests remain unqualified.
+install's own matching HKCU login entry.
+
+The release workflow signs both executables, Setup and its uninstaller with Authenticode only
+when its `signing` environment holds a `.pfx` certificate (`docs/desktop-build.md`,
+Operating-system signing): `package_desktop.py` defines Inno Setup's sign tool with `/S` and
+`Huda.iss` uses it. Otherwise the packages are unsigned. SmartScreen/Defender, Unicode/long
+paths and real install/upgrade tests remain unqualified.

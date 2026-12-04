@@ -41,7 +41,7 @@ repos:
         always_run: true
 
       - id: workflows
-        name: workflows (no secret, pinned actions, actionlint, zizmor)
+        name: workflows (signing secrets only, pinned actions, actionlint, zizmor)
         entry: make --no-print-directory check-workflows lint-workflows
         language: system
         files: ^\.github/

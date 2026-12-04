@@ -50,6 +50,14 @@ AUDIT_HOUR ?= 9
 # nothing else; scripts/test_desktop_assets.py holds the same list for the workflow files.
 ALLOWED_ACTIONS := sigstore/cosign-installer@*
 
+# The only stored secrets a workflow may read: the operating-system signing credentials of the
+# release's package job, kept in the `signing` environment (github-signing-env). Empty ones fall
+# back to Sigstore alone. scripts/package_desktop.py and scripts/test_desktop_assets.py hold the
+# same names.
+SIGNING_SECRETS := APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+	APPLE_API_PRIVATE_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_ID APPLE_APP_SPECIFIC_PASSWORD \
+	APPLE_TEAM_ID WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD
+
 # Written into the body of every commit github-push makes. Keep in step with ci and security.
 CHECKS_PASSED := ci (lock, native toolchain, workflows, fmt, clippy, check_sqlite, test_desktop_assets, test in three feature sets, secret files), security (gitleaks, cargo audit, trivy, actionlint, zizmor)
 RUN_CHECKS = if ! $(MAKE) --no-print-directory ci security; then echo "error: the checks failed; nothing was committed or pushed"; exit 1; fi
@@ -61,7 +69,7 @@ SECRET_FILES := '.env' '.env.*' '*.pem' '*.key' '*.p8' '*.p12' '*.pfx' '*.keysto
 	lint-workflows hooks ci-push act audit-schedule audit-unschedule git-check github-check \
 	github-auth git-init git-main require-repo require-main require-origin github-initial-commit \
 	github-repo-create github-remote-ssh github-verify github-pull github-push github-bootstrap \
-	github-allow-action github-workflow
+	github-allow-action github-signing-env github-workflow
 
 help: ## Show the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -115,19 +123,31 @@ test: ## Default, headless and all-feature Rust tests
 	$(CARGO) test --locked $(TARGET_FLAG) --no-default-features
 	$(CARGO) test --locked $(TARGET_FLAG) --all-features
 
-# No workflow reads a stored secret (the release signs with the run's own identity), and every
-# action is pinned to a full commit.
-check-workflows: ## Workflows use no stored secret and pin every action to a commit
+# A workflow reads no stored secret but the signing credentials of SIGNING_SECRETS, each by its
+# name: never `secrets[...]`, `toJSON(secrets)` or `secrets: inherit`, and the setup action none.
+# test_desktop_assets.py checks that only the release's package steps read them. Every action is
+# pinned to a full commit.
+check-workflows: ## Workflows read only the signing secrets and pin every action to a commit
 	@$(STRICT); \
 	FILES=$$(find .github/workflows .github/actions -type f \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null || true); \
 	if [ -z "$$FILES" ]; then echo "error: no workflow found in .github/workflows"; exit 1; fi; \
-	if grep -nE '(secrets\.|secrets\[|secrets: *inherit)' $$FILES; then \
-		echo "error: a workflow reads a stored secret; releases sign with the run's own identity"; exit 1; \
+	CODE=$$(sed -E 's/(^|[[:space:]])#.*$$//' $$FILES); \
+	if grep -nE 'secrets([^.[:alnum:]_]|$$)' <<<"$$CODE"; then \
+		echo "error: a workflow reads secrets other than one by its name"; exit 1; \
+	fi; \
+	for NAME in $$(grep -oE 'secrets\.[[:alnum:]_]+' <<<"$$CODE" | sed 's/^secrets\.//' | sort -u); do \
+		case " $(strip $(SIGNING_SECRETS)) " in \
+			*" $$NAME "*) ;; \
+			*) echo "error: a workflow reads the stored secret $$NAME; only SIGNING_SECRETS are allowed"; exit 1;; \
+		esac; \
+	done; \
+	if grep -rnE 'secrets\.' .github/actions; then \
+		echo "error: the setup action reads a stored secret"; exit 1; \
 	fi; \
 	if grep -nE '^[[:space:]]*(- )?uses:' $$FILES | grep -vE 'uses: *(\./|[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$$))'; then \
 		echo "error: pin every action to a full commit (uses: owner/name@<40 hex> # vX.Y.Z)"; exit 1; \
 	fi; \
-	echo "workflows: no stored secret, every action pinned"
+	echo "workflows: only the signing secrets, every action pinned"
 
 check-secret-files: ## No file that holds a secret by its name is tracked or staged
 	@FILES=$$(git ls-files -- $(SECRET_FILES)); \
@@ -397,6 +417,28 @@ github-allow-action: github-check ## Repo settings: allow only the actions the w
 	gh api -X PUT "repos/$(GITHUB_FULL)/actions/permissions/workflow" \
 		-f default_workflow_permissions=read -F can_approve_pull_request_reviews=false; \
 	echo "Actions on $(GITHUB_FULL): GitHub's own and $(ALLOWED_ACTIONS); read-only job token."
+
+# The `signing` environment holds the operating-system signing credentials of the release's
+# package job (docs/desktop-build.md, Operating-system signing). Only `main` and tags `v*` may
+# deploy to it, so a run from any other branch or tag gets none of its secrets. A person sets
+# the secrets (gh secret set <NAME> --env signing); a platform whose secrets are all unset falls
+# back to Sigstore alone. Creates the environment or adds the missing rules; never removes one.
+github-signing-env: github-check ## Repo settings: the `signing` environment, deployable only from main and tags v*
+	@$(STRICT); \
+	gh api -X PUT "repos/$(GITHUB_FULL)/environments/signing" \
+		-F 'deployment_branch_policy[protected_branches]=false' \
+		-F 'deployment_branch_policy[custom_branch_policies]=true' >/dev/null; \
+	EXISTING=$$(gh api "repos/$(GITHUB_FULL)/environments/signing/deployment-branch-policies" \
+		--jq '.branch_policies[] | .type + ":" + .name'); \
+	for POLICY in 'branch:main' 'tag:v*'; do \
+		if ! grep -qxF "$$POLICY" <<<"$$EXISTING"; then \
+			gh api -X POST "repos/$(GITHUB_FULL)/environments/signing/deployment-branch-policies" \
+				-f "type=$${POLICY%%:*}" -f "name=$${POLICY#*:}" >/dev/null; \
+		fi; \
+	done; \
+	echo "Environment signing on $(GITHUB_FULL): deployable only from main and tags v*."; \
+	echo "Its secrets: $(strip $(SIGNING_SECRETS))"; \
+	echo "Set one with: gh secret set <NAME> --env signing --repo $(GITHUB_FULL)"
 
 # The release workflow started by hand is a dry run: it checks, builds, packages and signs the
 # four targets and publishes nothing (only a pushed tag v<version> publishes). It uses GitHub

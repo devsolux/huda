@@ -6,6 +6,7 @@ new temporary directory. They test layout/identity/architecture rejection, never
 claim these fixtures are compiled programs or real installable release artifacts.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -114,15 +115,58 @@ class DesktopSourceTests(unittest.TestCase):
                 # (ALLOWED_ACTIONS in the Makefile is the same list for the repository setting).
                 self.assertRegex(action, r"^(actions/[\w-]+|sigstore/cosign-installer)$")
                 self.assertRegex(revision, r"^[0-9a-f]{40}$")
-            self.assertNotIn("secrets", source)
             self.assertNotIn("pull_request", source)
             self.assertNotIn("schedule:", source)
             self.assertNotIn("workflow_call", source)
             self.assertNotIn("continue-on-error", source)
+        self.assertNotIn("secrets", setup)
         self.assertEqual(release.count("download-artifact@"), release.count("digest-mismatch: error"))
 
         def job(name: str) -> str:
             return re.split(r"\n  [\w-]+:\n", release.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+
+        # The only stored secrets are the operating-system signing credentials, each read once by
+        # name (SIGNING_SECRETS in the Makefile, which `make check-workflows` enforces too).
+        makefile = (ROOT / "Makefile").read_text()
+        listed = re.search(r"\nSIGNING_SECRETS := ((?:.*\\\n)*.*)\n", makefile)[1]
+        self.assertEqual(listed.replace("\\\n", " ").split(), list(package.SIGNING_VARIABLES))
+        code = re.sub(r"(?m)(^|\s)#.*$", "", release)
+        self.assertNotRegex(code, r"secrets(?![.\w])")
+        read = re.findall(r"secrets\.(\w+)", code)
+        self.assertEqual(sorted(read), sorted(package.SIGNING_VARIABLES))
+        # They reach only the package job's macOS and Windows packaging steps, never a job's
+        # environment, the build job where dependencies' build scripts run, or another platform.
+        packaging = job("package")
+        self.assertEqual(len(re.findall(r"secrets\.", packaging)), len(read))
+        self.assertNotIn("secrets.", packaging.split("\n    steps:\n", 1)[0])
+        self.assertIn("environment: signing", packaging)
+        self.assertEqual(re.findall(r"\n    environment: (\w+)\n", release), ["signing", "release"])
+        self.assertIn("needs: [preflight, checks, build]", packaging)
+        self.assertNotIn("permissions", packaging)
+        self.assertNotIn("./.github/actions", packaging)
+        self.assertNotIn("cargo ", packaging)
+        apple = {name for name in package.SIGNING_VARIABLES if name.startswith("APPLE_")}
+        windows = set(package.SIGNING_VARIABLES) - apple
+        signing_steps = {}
+        for step in packaging.split("\n      - ")[1:]:
+            names = set(re.findall(r"secrets\.(\w+)", step))
+            system = re.search(r"if: runner\.os == '(\w+)'", step)
+            if names:
+                self.assertIn("scripts/package_desktop.py", step)
+                self.assertIn("--sign-from-env", step)
+                signing_steps[system[1]] = names
+            elif "scripts/package_desktop.py" in step:
+                self.assertEqual(system[1], "Linux")
+                self.assertNotIn("--sign-from-env", step)
+        self.assertEqual(signing_steps, {"macOS": apple, "Windows": windows})
+        # The build job hands only its two checked binaries to the package job.
+        build = job("build")
+        self.assertIn("--collect-binaries", build)
+        self.assertIn("-binaries\n", build)
+        self.assertNotIn("dist/", build)
+        self.assertNotIn("environment:", build)
+        self.assertIn("-binaries\n", packaging)
+        self.assertIn("-unqualified\n", packaging)
 
         # The release runs the checks of `make ci` on each native target, on the same commit,
         # before anything is signed, with nothing more than read access.
@@ -146,7 +190,8 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertEqual(release.count("id-token: write"), 1)
         sign = job("sign")
         self.assertIn("id-token: write", sign)
-        self.assertIn("needs: [preflight, checks, build]", sign)
+        self.assertIn("needs: [preflight, checks, build, package]", sign)
+        self.assertNotIn("secrets", sign)
         self.assertNotIn("actions/checkout", sign)
         self.assertNotIn("./.github/actions", sign)
         self.assertNotIn("contents: write", sign)
@@ -161,7 +206,8 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertEqual(release.split("\n  publish:\n", 1)[1], publish)
         self.assertIn("contents: write", publish)
         self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')", publish)
-        self.assertIn("needs: [preflight, checks, build, sign]", publish)
+        self.assertIn("needs: [preflight, checks, build, package, sign]", publish)
+        self.assertNotIn("secrets", publish)
         self.assertIn("environment: release", publish)
         self.assertIn(".sigstore.json", publish)
         self.assertNotIn("actions/checkout", publish)
@@ -195,6 +241,117 @@ class DesktopSourceTests(unittest.TestCase):
         result = subprocess.run([bash, str(ROOT / "dev.sh"), "build"], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 2)
         self.assertIn("native macOS arm64", result.stderr)
+
+
+class SigningTests(unittest.TestCase):
+    """The operating-system signing credentials and the fallback when they are empty. Nothing here
+    signs: the native tools and real credentials exist only on the release's runners."""
+
+    API_KEY = {"APPLE_CERTIFICATE": "cert", "APPLE_CERTIFICATE_PASSWORD": "password",
+               "APPLE_API_PRIVATE_KEY": "key", "APPLE_API_KEY_ID": "KEY123", "APPLE_API_ISSUER": "issuer"}
+    IDENTITY = "Developer ID Application: DevSolux (ABCDE12345)"
+    SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
+
+    def test_empty_credentials_fall_back(self):
+        for system in ("Darwin", "Windows", "Linux"):
+            self.assertIsNone(package.signing_credentials(system, {}))
+            for empty in ("", " \n"):
+                environ = {name: empty for name in package.SIGNING_VARIABLES}
+                self.assertIsNone(package.signing_credentials(system, environ))
+        # Linux packages have no operating-system signature, whatever is set.
+        self.assertIsNone(package.signing_credentials("Linux", self.API_KEY))
+
+    def test_partly_set_credentials_are_refused(self):
+        for system, environ, missing in (
+            ("Darwin", {"APPLE_CERTIFICATE": "cert"}, "APPLE_CERTIFICATE_PASSWORD"),
+            ("Darwin", {**self.API_KEY, "APPLE_API_ISSUER": " "}, "APPLE_API_ISSUER"),
+            ("Darwin", {**self.API_KEY, "APPLE_ID": "someone@example.com"}, "APPLE_TEAM_ID"),
+            ("Windows", {"WINDOWS_CERTIFICATE_PASSWORD": "password"}, "WINDOWS_CERTIFICATE"),
+        ):
+            with self.subTest(environ=sorted(environ)), self.assertRaisesRegex(ValueError, missing):
+                package.signing_credentials(system, environ)
+        # Notarization without the certificate, and a certificate that could not be notarized.
+        without_certificate = {name: value for name, value in self.API_KEY.items()
+                               if not name.startswith("APPLE_CERTIFICATE")}
+        with self.assertRaisesRegex(ValueError, "needs the Developer ID certificate"):
+            package.signing_credentials("Darwin", without_certificate)
+        with self.assertRaisesRegex(ValueError, "needs the Developer ID certificate"):
+            package.signing_credentials("Darwin", {"APPLE_SIGNING_IDENTITY": self.IDENTITY})
+        with self.assertRaisesRegex(ValueError, "not notarized"):
+            package.signing_credentials("Darwin", {"APPLE_CERTIFICATE": "c", "APPLE_CERTIFICATE_PASSWORD": "p"})
+
+    def test_complete_credentials_are_this_platforms_only(self):
+        credentials = package.signing_credentials("Darwin", {
+            **self.API_KEY, "APPLE_SIGNING_IDENTITY": f" {self.IDENTITY}\n", "WINDOWS_CERTIFICATE": "pfx"})
+        self.assertEqual(set(credentials), {*package.MAC_CERTIFICATE, package.MAC_IDENTITY, *package.MAC_API_KEY})
+        self.assertEqual(credentials["APPLE_SIGNING_IDENTITY"], self.IDENTITY)
+        apple_id = package.signing_credentials("Darwin", {
+            "APPLE_CERTIFICATE": "cert\n", "APPLE_CERTIFICATE_PASSWORD": " pass word ",
+            "APPLE_ID": "someone@example.com", "APPLE_APP_SPECIFIC_PASSWORD": "abcd-efgh-ijkl-mnop",
+            "APPLE_TEAM_ID": "ABCDE12345"})
+        self.assertEqual(apple_id["APPLE_CERTIFICATE"], "cert")
+        self.assertEqual(apple_id["APPLE_CERTIFICATE_PASSWORD"], " pass word ")  # byte for byte
+        self.assertEqual(apple_id["APPLE_SIGNING_IDENTITY"], "")  # found in the keychain instead
+        self.assertNotIn("APPLE_API_PRIVATE_KEY", apple_id)
+        windows = package.signing_credentials("Windows", {
+            **self.API_KEY, "WINDOWS_CERTIFICATE": "pfx\n", "WINDOWS_CERTIFICATE_PASSWORD": "password"})
+        self.assertEqual(windows, {"WINDOWS_CERTIFICATE": "pfx", "WINDOWS_CERTIFICATE_PASSWORD": "password"})
+
+    def test_the_developer_id_identity_is_found_in_the_keychain(self):
+        listing = (f'  1) {self.SHA1} "{self.IDENTITY}"\n'
+                   '     1 valid identities found\n')
+        self.assertEqual(package.developer_id_identity(listing), self.SHA1)
+        self.assertEqual(package.developer_id_identity(listing, self.IDENTITY), self.SHA1)
+        self.assertEqual(package.developer_id_identity(listing, self.SHA1.lower()), self.SHA1)
+        two = listing.replace("     1 valid identities found",
+                              '  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 "Developer ID Application: Other (Z)"\n'
+                              "     2 valid identities found")
+        self.assertEqual(package.developer_id_identity(two, self.IDENTITY), self.SHA1)
+        for listing, requested in ((two, ""), (listing, "Developer ID Application: Other (Z)"),
+                                   ("     0 valid identities found\n", ""),
+                                   (f'  1) {self.SHA1} "Apple Development: DevSolux (ABCDE12345)"\n', "")):
+            with self.subTest(requested=requested), self.assertRaisesRegex(ValueError, "exactly one"):
+                package.developer_id_identity(listing, requested)
+
+    def test_the_api_key_is_the_p8_file_or_its_base64(self):
+        pem = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMG\n-----END PRIVATE KEY-----"
+        self.assertEqual(package.api_private_key(pem), pem.encode())
+        encoded = base64.b64encode(pem.encode()).decode()
+        self.assertEqual(package.api_private_key(f"{encoded[:20]}\n{encoded[20:]}"), pem.encode())
+        for value in (base64.b64encode(b"not a key").decode(), "not base64!"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "APPLE_API_PRIVATE_KEY"):
+                package.api_private_key(value)
+
+    def test_a_failing_command_with_a_credential_does_not_show_it(self):
+        secret = "s3cret-value"
+        with self.assertRaises(ValueError) as failed:
+            package.run_private(sys.executable, "-c", "import sys; sys.exit(3)", secret)
+        self.assertIn("exit status 3", str(failed.exception))
+        self.assertNotIn(secret, str(failed.exception))
+        with self.assertRaises(ValueError) as slow:
+            package.run_private(sys.executable, "-c", "import time; time.sleep(10)", secret, timeout=1)
+        self.assertIn("timed out", str(slow.exception))
+        self.assertNotIn(secret, str(slow.exception))
+        self.assertIsNone(slow.exception.__cause__)
+        self.assertTrue(slow.exception.__suppress_context__)
+
+    def test_notarization_answer(self):
+        answer = '{"id": "2efe2717-52ef-43a5-96dc-0797e4ca1041", "status": "Invalid", "message": "Processing complete"}'
+        self.assertEqual(package.notary_submission(answer)["status"], "Invalid")
+        self.assertEqual(package.notary_submission("Error: HTTP status code: 401"), {})
+        self.assertEqual(package.notary_submission("[]"), {})
+
+    def test_windows_certificate_import_and_inno_sign_tool(self):
+        self.assertEqual(package.imported_certificates(f"{self.SHA1} True\r\nFEDCBA9876543210FEDCBA9876543210FEDCBA98 False\r\n"),
+                         [(self.SHA1, True), ("FEDCBA9876543210FEDCBA9876543210FEDCBA98", False)])
+        with self.assertRaises(ValueError):
+            package.imported_certificates("Cert:\\CurrentUser\\My; Remove-Item True\n")
+        signtool = Path(r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe")
+        tool = package.inno_sign_tool(signtool, self.SHA1)
+        self.assertEqual(tool, f"$q{signtool}$q sign /sha1 {self.SHA1} /s My /fd SHA256 "
+                               f"/tr {package.WINDOWS_TIMESTAMP_URL} /td SHA256 /d Huda $f")
+        iss = (ROOT / "packaging/windows/Huda.iss").read_text(encoding="utf-8")
+        self.assertIn("\n#ifdef SignTool\nSignTool={#SignTool}\n#endif\n", iss)
 
 
 class PackageLayoutTests(unittest.TestCase):
@@ -280,6 +437,40 @@ class PackageLayoutTests(unittest.TestCase):
             self.assertIn("Huda/huda.ico", contents.namelist())
             info = json.loads(contents.read("Huda/build-info.json"))
             self.assertFalse(info["signed_release"])
+            self.assertFalse(info["notarized"])
+
+    def test_build_info_records_the_operating_system_signature(self):
+        target = "aarch64-apple-darwin"
+        self.binaries_for(target)
+        for kind, signed, notarized in (("ad-hoc", False, False), ("developer-id", True, True)):
+            app = package.stage_mac(self.base / kind, self.binaries, target, self.root,
+                                    signed=signed, notarized=notarized)
+            info = json.loads((app / "Contents/Resources/build-info.json").read_text(encoding="utf-8"))
+            self.assertEqual((info["signed_release"], info["notarized"]), (signed, notarized))
+            self.assertEqual(info["qualification"], "unqualified-source-candidate")
+        target = "x86_64-pc-windows-msvc"
+        self.binaries_for(target)
+        app = package.stage_windows(self.base / "authenticode", self.binaries, target, self.root, signed=True)
+        info = json.loads((app / "build-info.json").read_text(encoding="utf-8"))
+        self.assertEqual((info["signed_release"], info["notarized"]), (True, False))
+
+    def test_collected_binaries_are_the_checked_release_pair(self):
+        target = "x86_64-pc-windows-msvc"
+        release = self.root / "target" / target / "release"
+        release.mkdir(parents=True)
+        for name in ("huda.exe", "huda-desktop.exe"):
+            (release / name).write_bytes(binary_fixture(target))
+        (release / "huda.pdb").write_text("debug information", encoding="utf-8")
+        collected = self.base / "collected"
+        copied = package.collect_binaries(target, collected, self.root, target_dir=self.root / "target")
+        self.assertEqual([path.name for path in copied], ["huda.exe", "huda-desktop.exe"])
+        self.assertEqual(sorted(path.name for path in collected.iterdir()), ["huda-desktop.exe", "huda.exe"])
+        with self.assertRaisesRegex(ValueError, "nothing was overwritten"):
+            package.collect_binaries(target, collected, self.root, target_dir=self.root / "target")
+        (release / "huda.exe").write_bytes(binary_fixture("x86_64-unknown-linux-gnu"))
+        with self.assertRaisesRegex(ValueError, "Wrong executable format"):
+            package.collect_binaries(target, self.base / "other", self.root, target_dir=self.root / "target")
+        self.assertFalse((self.base / "other").exists())
 
     @unittest.skipIf(sys.platform == "win32", "Linux package symlinks require native Unix")
     def test_linux_layout_has_no_profile_or_autostart_hooks(self):
