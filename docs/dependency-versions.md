@@ -16,7 +16,9 @@ resolved lock (RustSec database of 2026-10-13), and again after the
 warnings, listed there. RUSTSEC-2026-0459, published later against the bundled SQLite, is fixed
 by the [2026-11-13 security update](#2026-11-13-security-update). After the
 [2026-11-13 compatible updates](#2026-11-13-compatible-updates) three warnings remain, listed
-there. This is a tool finding, not a security certification.
+there. RUSTSEC-2026-0592, published later against `url`, is fixed by the
+[2026-12-04 security update](#2026-12-04-security-update), which lists the four warnings that
+remain. This is a tool finding, not a security certification.
 
 ## Required desktop and shared stack
 
@@ -428,3 +430,40 @@ the latest releases, and so is the gitleaks image (v8.30.1). Two actions and thr
 
 `make check-workflows` and `test_desktop_assets.py` pass. The workflows themselves have not run
 with these pins yet.
+
+## 2026-12-04 security update
+
+`cargo audit` against the RustSec database of 2026-12-04 reported one vulnerability:
+RUSTSEC-2026-0592 (GHSA-hrj5-67jp-wqp9, published 2026-11-20) in **url** 2.5.8. Before 2.5.9,
+`Url::origin()` on a `blob:` URL took the origin of the URL in its path whatever its scheme, so
+nested `blob:` URLs recursed until the stack overflowed. url is not a direct dependency: reqwest
+0.13.5 and tower-http 0.6.11 (under reqwest) use it, and neither calls `origin()` (checked in
+their sources), nor does Huda. `cargo update -p url --precise 2.5.9` moved two lock entries,
+url 2.5.8 → 2.5.9 and **form_urlencoded** 1.2.2 → 1.2.3, which url 2.5.9 requires. Nothing was
+added or removed; percent-encoding stays at 2.3.2, the version form_urlencoded 1.2.3 asks for.
+
+Source findings (the crates' own diffs, 2.5.8 → 2.5.9 and 1.2.2 → 1.2.3):
+
+- `origin()` takes the inner origin of a `blob:` URL only for `http`, `https` and `file`, as the
+  URL Standard does; anything else is opaque. That is the fix.
+- Removing `..` segments searches the path only, not the scheme and authority, so a path of
+  many `..` segments no longer parses in quadratic time.
+- The path percent-encode set follows the URL Standard and now includes `^`. Huda builds
+  Wikimedia request paths with `path_segments_mut`, so a `^` in a page key is sent as `%5E`,
+  which the server decodes the same way. Query encoding, which the REST adapter and the
+  Wikimedia parameters use, is unchanged.
+- A backslash after a port is a path separator only for special schemes, and the parsing of a
+  `file:` URL with a host and a Windows drive letter changed. Huda parses only `http` and
+  `https` URLs.
+- form_urlencoded's `Serializer::for_suffix` clamps a start position past the end of the
+  string instead of panicking; Huda reaches it only through `query_pairs_mut`, which passes a
+  valid position.
+
+`make ci` passed with Rust 1.100.0 on native `aarch64-apple-darwin`: 150 default, 149 headless
+and 502 all-feature library tests, with the desktop and integration tests;
+`desktop-file-validate` was not installed and did not run. `make security` passed: gitleaks
+found no leak in the history, trivy no vulnerability, and actionlint and zizmor no finding.
+`cargo audit` reports no vulnerability and four warnings: the unmaintained **zbus_names** 4.3.5,
+**zvariant** 5.15.1 and **zvariant_derive** 5.15.1 (RUSTSEC-2026-0371, -0370 and -0372, under
+the Linux tray and accessibility bus, as before), and **pin-project-lite** 0.2.17, yanked since
+the 2026-11-13 update and left as it is here.

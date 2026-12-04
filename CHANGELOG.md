@@ -27,6 +27,10 @@
 - The bundled SQLite moves from 3.53.2 to 3.54.1 (rusqlite 0.42.0, libsqlite3-sys 0.40.0) for
   RUSTSEC-2026-0459 (CVE-2026-119375): before 3.54.0, a database opened with a `-wal` file of a
   different page size could return uninitialized memory to queries.
+- url 2.5.9 (with form_urlencoded 1.2.3), under reqwest, for RUSTSEC-2026-0592
+  (GHSA-hrj5-67jp-wqp9): `Url::origin()` overflowed the stack on nested `blob:` URLs. Neither
+  Huda nor reqwest calls it. A `^` in a URL path is now sent percent-encoded, as the URL
+  Standard asks.
 
 ### Dependencies
 
