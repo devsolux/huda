@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — 2026-12-11
 
 ### Added
 
@@ -79,9 +79,8 @@
   code and centres the text of single-line fields.
 - Rust 1.100.1 is the pinned toolchain (was 1.99.0). It includes the 1.99.1 fix for a
   miscompilation of FFI `bool` return values on x86-64.
-- tray-icon 0.28.0 with muda 0.22.1, auto-launch 0.6.1, rusqlite 0.43.0 (SQLite stays 3.54.1),
-  windows-sys 0.101.0 and the C# grammar 0.24.0, which parses C# 14 extension declarations and
-  file-based app directives.
+- tray-icon 0.28.0, auto-launch 0.6.1, windows-sys 0.101.0 and the C# grammar 0.24.0, which
+  parses C# 14 extension declarations and file-based app directives.
 - Cargo.lock is resolved afresh (570 entries), with compatible updates that include blake3 1.8.9,
   sha2 0.11.3, clap 4.6.10, jsonc-parser 0.34.2, toml_edit 0.25.21, rustls 0.23.48 and
   hyper 1.13.0. pin-project-lite 0.2.19 replaces the yanked 0.2.17.
