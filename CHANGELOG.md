@@ -91,6 +91,13 @@
   (GHSA-2x42-5f92-cm4x, GHSA-vv3j-mww7-7h5p, GHSA-m887-h3mp-ww97, GHSA-8984-84r5-8mvx) in
   container and attestation verification and in its local OCI layout; the release's
   `sign-blob` and `verify-blob` with bundles were not affected.
+- rusqlite 0.44.0 bundles SQLite 3.55.0 (libsqlite3-sys 0.41.0). SQLite 3.55.0 adds a limit on
+  common table expressions, and `PRAGMA integrity_check` and `quick_check` detect more kinds of
+  damage; Huda's code needed no change. serde 1.0.230 replaces the yanked 1.0.229, which had
+  stopped `cargo update` from resolving. serde_json moves to 1.0.157, and getrandom 0.4.4 uses
+  `CCRandomGenerateBytes` on macOS. 34 other locked packages take compatible updates, among
+  them hyper 1.13.1, muda 0.22.2 and accesskit_unix 0.24.2. CI and the release use Python
+  3.15.3.
 
 ## 1.3.0 — 2026-11-08
 

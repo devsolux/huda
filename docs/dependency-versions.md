@@ -19,8 +19,9 @@ by the [2026-11-13 security update](#2026-11-13-security-update). After the
 there. RUSTSEC-2026-0592, published later against `url`, is fixed by the
 [2026-12-04 security update](#2026-12-04-security-update), which lists the four warnings that
 remain. The same day the lock was resolved from scratch for the
-[2026-12-04 upgrade](#2026-12-04-upgrade); three of those warnings remain. This is a tool finding,
-not a security certification.
+[2026-12-04 upgrade](#2026-12-04-upgrade); three of those warnings remain, and the same three
+after the [2026-12-11 update](#2026-12-11-update). This is a tool finding, not a security
+certification.
 
 ## Required desktop and shared stack
 
@@ -32,10 +33,10 @@ not a security certification.
 | eframe/egui | 0.38.0, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.0/eframe/trait.App.html |
 | reqwest | 0.13.5 | https://docs.rs/reqwest/latest/reqwest/ |
 | keyring | 4.2.0, `v1` facade | https://docs.rs/keyring/latest/keyring/v1/ |
-| rusqlite | 0.43.0, bundling SQLite 3.54.1 | https://docs.rs/rusqlite/latest/rusqlite/ |
-| serde / serde_json | 1.0.229 / 1.0.154 | https://docs.rs/serde/latest/serde/ · https://docs.rs/serde_json/latest/serde_json/ |
+| rusqlite | 0.44.0, bundling SQLite 3.55.0 | https://docs.rs/rusqlite/latest/rusqlite/ |
+| serde / serde_json | 1.0.230 / 1.0.157 | https://docs.rs/serde/latest/serde/ · https://docs.rs/serde_json/latest/serde_json/ |
 | blake3 / sha2 | 1.8.9 / 0.11.3 | https://docs.rs/blake3/latest/blake3/ · https://docs.rs/sha2/latest/sha2/ |
-| getrandom / clap | 0.4.3 / 4.6.10 | https://docs.rs/getrandom/latest/getrandom/ · https://docs.rs/clap/latest/clap/ |
+| getrandom / clap | 0.4.4 / 4.6.10 | https://docs.rs/getrandom/latest/getrandom/ · https://docs.rs/clap/latest/clap/ |
 | schemars / httparse | 1.2.3 / 1.10.1 | https://docs.rs/schemars/latest/schemars/ · https://docs.rs/httparse/latest/httparse/ |
 | jsonc-parser / toml_edit | 0.34.2 / 0.25.21 | https://docs.rs/jsonc-parser/latest/jsonc_parser/ · https://docs.rs/toml_edit/latest/toml_edit/ |
 | Windows bindings / resources | windows-sys 0.101.0 / winresource 0.1.34 | https://docs.rs/windows-sys/latest/windows_sys/ · https://docs.rs/winresource/latest/winresource/ |
@@ -622,3 +623,54 @@ download-artifact v8.0.2 are still the latest releases; so are Inno Setup 7.1.1 
   locally.
 - Developer ID signing, notarization and Authenticode need real credentials and the macOS and
   Windows runners; they have not run yet.
+
+## 2026-12-11 update
+
+A routine update: `cargo clean`, then `cargo update` on the committed lock (570 entries before
+and after, `cargo metadata --locked` clean). Every direct dependency was checked against
+crates.io with `cargo info`; the toolchain, actions and tools were checked against their
+latest releases.
+
+**Why now.** serde 1.0.229 was yanked, so `cargo update` refused to resolve until its exact pin
+moved. The `--locked` builds were not affected.
+
+**Direct pins.**
+- **rusqlite** 0.43.0 → 0.44.0, the only breaking move. It bundles SQLite 3.55.0 through
+  libsqlite3-sys 0.41.0 (was 3.54.1, 0.40.0). The release notes change virtual tables,
+  `ToSql`'s internals, user-function auxiliary data and error codes; Huda uses none of them and
+  compiled unchanged. rusqlite now respects `SQLITE_LIMIT_LENGTH` in more places, which Huda
+  sets to 16 MiB in `src/storage/mod.rs`.
+- **SQLite 3.55.0** adds `SQLITE_LIMIT_CTES` against hostile SQL, and `PRAGMA integrity_check`
+  and `quick_check` find surplus partial-index entries and out-of-order WITHOUT ROWID keys. Its
+  CLI changes don't reach Huda.
+- **serde** 1.0.229 → 1.0.230: replaces the yanked release and aligns serde's `rust-version`
+  with serde_derive's.
+- **serde_json** 1.0.154 → 1.0.157: arbitrary-precision and error-message fixes, and two
+  `RawValue` fixes. No crate in Huda's graph enables `raw_value`.
+- **getrandom** 0.4.3 → 0.4.4: `CCRandomGenerateBytes` on macOS instead of `getentropy`, and
+  r-efi 7 for UEFI.
+- Every other direct dependency was already at its latest release; `libc` stays `0.2` while its
+  1.0 is an alpha.
+
+**Other locked packages.** 34 moved. Three cross a breaking version, all for targets Huda doesn't
+ship: accesskit_ios 0.3.0, r-efi 7.2.0 (UEFI) and sqlite-wasm-rs 0.7.0 (WebAssembly).
+Among them are hyper 1.13.1, hyper-util 0.1.22, cc 1.14.0, muda 0.22.2, the accesskit adapters
+(accesskit_unix 0.24.2, accesskit_macos 0.27.3, accesskit_windows 0.35.3) and ctutils 0.4.9.
+
+**Toolchain, CI and tools.**
+- Python 3.15.2 → 3.15.3 in `.python-version`, so CI and the release install it too.
+- Rust 1.100.1 is still the latest stable. checkout v7.0.1, setup-python v7.1.0,
+  upload-artifact v7.0.2, download-artifact v8.0.2, cosign-installer v4.1.4, cosign v3.1.6 and
+  Inno Setup 7.1.1 are still the latest releases; so are the local actionlint 1.7.12,
+  zizmor 1.33.1, gitleaks 8.30.1 and trivy 0.77.0.
+
+**Verification** on native `aarch64-apple-darwin`, with rustup's Rust 1.100.1 first on `PATH`:
+- `make ci` passed: formatting, strict Clippy, the source checks (19 SQLite and 28
+  desktop-asset tests on Python 3.15.3), and 150 default, 149 headless and 502 all-feature
+  library tests plus the 61 desktop and the integration tests. `desktop-file-validate` was not
+  installed and did not run.
+- `make security` passed: gitleaks found no leak in 37 commits, trivy and `cargo audit` found no
+  vulnerability, with the same three unmaintained-crate warnings (zbus_names, zvariant,
+  zvariant_derive), and actionlint and zizmor found nothing.
+- Windows, Linux and Intel macOS were not built here; the release workflow's `checks` job is
+  their first build with this lock.
