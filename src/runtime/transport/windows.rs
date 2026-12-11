@@ -375,10 +375,10 @@ impl Pending {
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        if self.waiting {
-            if let Some(stream) = &self.stream {
-                self.operation.cancel_and_drain(stream.pipe.as_raw_handle());
-            }
+        if self.waiting
+            && let Some(stream) = &self.stream
+        {
+            self.operation.cancel_and_drain(stream.pipe.as_raw_handle());
         }
     }
 }
