@@ -32,7 +32,8 @@ def static_sql() -> list[tuple[str, str]]:
                 continue
             if re.match(r"^(SELECT|INSERT|UPDATE|DELETE|PRAGMA)\s", value):
                 if ";" not in value.strip().rstrip(";"):
-                    statements.append((str(path.relative_to(ROOT)), value))
+                    # POSIX separators on every system, so `storage/mod.rs` matches on Windows too.
+                    statements.append((path.relative_to(ROOT).as_posix(), value))
     return statements
 
 
