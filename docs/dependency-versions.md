@@ -41,10 +41,10 @@ not a security certification.
 | Windows bindings / resources | windows-sys 0.101.0 / winresource 0.1.34 | https://docs.rs/windows-sys/latest/windows_sys/ · https://docs.rs/winresource/latest/winresource/ |
 | Test fixtures | tempfile 3.27.0 | https://docs.rs/tempfile/latest/tempfile/ |
 | Optional `code-adapter` parser | tree-sitter 0.27.2 (grammars below) | https://github.com/tree-sitter/tree-sitter/releases/tag/v0.27.2 |
-| CI Python | 3.15.2 | https://www.python.org/ |
+| CI Python | 3.15.3 | https://www.python.org/ |
 | Windows installer compiler | Inno Setup 7.1.1 | https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1 |
 
-The developer scripts need Python 3.13 or later; `.python-version` names 3.15.2, the current
+The developer scripts need Python 3.13 or later; `.python-version` names 3.15.3, the current
 stable release, which the release workflow installs (see
 [2026-11-13 CI and build tools](#2026-11-13-ci-and-build-tools)). Linux retains Ubuntu 24.04 as an explicit
 ABI baseline, not a claim it is the latest Ubuntu distribution. Runner labels are selected

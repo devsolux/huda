@@ -43,7 +43,7 @@
 - Huda is built with edition 2024 and declares `rust-version = "1.100"`. The code uses let
   chains, rustfmt's 2024 style, `str::trim_prefix`/`trim_suffix`, `core::mem::DropGuard` and
   `Vec::from_fn`. Cargo's `unused_dependencies` lint is on.
-- The developer scripts need Python 3.13 or later. `.python-version` names 3.15.2, the release's
+- The developer scripts need Python 3.13 or later. `.python-version` names 3.15.3, the release's
   Python, and `make` and `./dev.sh` use it when it is installed.
 - `make ci` refuses a `rustc` other than the one `rust-toolchain.toml` pins, and a Python older
   than 3.13.
@@ -85,7 +85,7 @@
 - Cargo.lock is resolved afresh (570 entries), with compatible updates that include blake3 1.8.9,
   sha2 0.11.3, clap 4.6.10, jsonc-parser 0.34.2, toml_edit 0.25.21, rustls 0.23.48 and
   hyper 1.13.0. pin-project-lite 0.2.19 replaces the yanked 0.2.17.
-- CI and release tools: actions/setup-python v7.1.0 with Python 3.15.2, sigstore/cosign-installer
+- CI and release tools: actions/setup-python v7.1.0, sigstore/cosign-installer
   v4.1.4 with cosign v3.1.6, and Inno Setup 7.1.1, which fixes how 64-bit installers announce
   checked list items to screen readers. cosign 3.1.6 fixes four advisories
   (GHSA-2x42-5f92-cm4x, GHSA-vv3j-mww7-7h5p, GHSA-m887-h3mp-ww97, GHSA-8984-84r5-8mvx) in
