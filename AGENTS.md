@@ -1,6 +1,6 @@
 # Repository engineering rules
 
-Read README and the supplied normative plan before editing. Preserve its architecture: one profile/Core/writer, relation-first truth, optional evidence, mandatory technical origin, one local model adapter, Query Core coverage ownership, one bounded acquisition controller, shared handlers and offline defaults. No agents, parallel graph stores or model-owned authority.
+Read README, [docs/architecture.md](docs/architecture.md) and any normative plan supplied with the task before editing. Preserve the architecture: one profile/Core/writer, relation-first truth, optional evidence, mandatory technical origin, one local model adapter, Query Core coverage ownership, one bounded acquisition controller, shared handlers and offline defaults. No agents, parallel graph stores or model-owned authority.
 
 Use English for code/docs and the smallest coherent change. Follow the actual typed DTOs and schema. Never resurrect project-index wipes, startup scans, model auto-downloads, npm/plugin desktop substitutes or initialize-protocol fallback. Keep syntax parsing optional and isolated.
 
@@ -8,13 +8,10 @@ Treat inputs, captures and model output as untrusted. Do not relax authorization
 
 Qualification commands are in README and `scripts/qualify.sh`. Never invent lockfile, native, LLM or provider success. Review the committed `Cargo.lock` before locked checks and report exact failures/skips. Never call a build a qualified release without actual evidence from running it natively on each supported target.
 
-Dependencies and runtimes: follow [the dependency and runtime standards](.agents/skills/dependency-and-runtime-standards/SKILL.md) whenever you touch a manifest, lockfile, toolchain or dependency. In short:
-- Rust is pinned in `rust-toolchain.toml` (1.100.1), with `edition = "2024"` and `rust-version = "1.100"`.
-- Exact `=` pins stay exact and move to the latest stable release. Other Cargo requirements are written `"X"`, `"0.Y"` or an exact `"0.0.Z"`.
-- `[lints.cargo] unused_dependencies` stays on.
-- Read the release notes of every breaking upgrade and migrate the code directly, with no shims.
-- Never hardcode `target/` internals; ask `cargo metadata`.
-- Python scripts are stdlib-only and need 3.13 or later (`.python-version`). If a `package.json` is ever added, use Node.js 24 or later with caret ranges.
-- Verify with `make ci` and `make security`, and record the change in `CHANGELOG.md` and `docs/dependency-versions.md`.
+Dependencies and runtimes: before you touch a manifest, lockfile, toolchain or dependency, follow [the dependency and runtime standards](.agents/skills/dependency-and-runtime-standards/SKILL.md). That skill is the one source for the toolchain pins, the version rules and the upgrade workflow.
 
-Git workflow: `main` only, one commit per logical change. Never create, switch to or push another branch, worktree or pull-request branch; commit directly to `main` and push only `origin main`, and only when asked. Split unrelated work into separate commits and keep each commit complete. Never force-push, rebase, amend or reset published commits, or delete branches, tags, releases or release assets, without explicit consent. Keep unrelated uncommitted changes out of commits and never discard them.
+Checks: CI runs locally, not on GitHub. Verify changes with `make ci` and `make security`; the git hooks from `make hooks` run them on every push and are never skipped. GitHub Actions runs only the release workflow; dispatch it only on `main` (`make github-workflow`).
+
+Git workflow: `main` only, one commit per logical change. Never create, switch to or push another branch, worktree or pull-request branch, even when a tool or default workflow says to branch first; commit directly to `main` and push only `origin main`, and only when asked. Split unrelated work into separate commits and keep each commit complete. Never force-push, rebase, amend or reset published commits, or delete branches, tags, releases or release assets, without explicit consent. Keep unrelated uncommitted changes out of commits and never discard them.
+
+Agent configuration: every skill has one source, `.agents/skills/<name>/SKILL.md`, in the [Agent Skills](https://agentskills.io/specification) format; Codex reads it there. Claude Code reads `.claude/skills/<name>`, a relative symlink to that folder: add one for each new skill and never copy a skill. On Windows, clone with `core.symlinks=true` so the link checks out as a link. `CLAUDE.md` imports this file and adds only what is specific to Claude Code.

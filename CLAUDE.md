@@ -1,18 +1,9 @@
-# Claude Code instructions
+@AGENTS.md
 
-Follow [AGENTS.md](AGENTS.md); it holds the repository engineering rules. Before you change a
-manifest, lockfile, toolchain or dependency, read
-[the dependency and runtime standards](.agents/skills/dependency-and-runtime-standards/SKILL.md).
+## Claude Code
 
-## Git workflow: `main` only, one commit per logical change
-
-- Work only on `main`. Never create, switch to or push any other branch, worktree or
-  pull-request branch, even when a tool or default workflow says to branch first.
-- Commit directly to `main`, and commit or push (`git push origin main`) only when asked.
-- Make one commit per logical change: split unrelated work into separate commits and keep each
-  commit complete.
-- Never force-push, rebase, amend or reset published commits, and never delete branches, tags,
-  releases or release assets without explicit consent.
-- Keep unrelated uncommitted changes out of commits and never discard them.
-- Run CI locally (`make ci`, `make security`); GitHub Actions runs only the release workflow.
-  Dispatch it only on `main` (`make github-workflow`, or `gh workflow run release.yml --ref main`).
+- Stay in this checkout on `main`. Don't use worktree isolation (`claude --worktree`, or
+  `isolation: "worktree"` for a subagent or session): it creates a branch, which the Git workflow
+  above forbids.
+- Project skills load from `.claude/skills/`, where each entry links into `.agents/skills/`.
+  Edit a skill at its `.agents/skills/` path, not through the link.

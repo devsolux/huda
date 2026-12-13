@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Claude Code now loads the shared rules: `CLAUDE.md` imports `AGENTS.md` with `@AGENTS.md`
+  instead of only linking to it, and keeps just what is specific to Claude Code. The dependency
+  and runtime standards skill reaches Claude Code through a relative symlink in `.claude/skills/`,
+  while Codex reads it from `.agents/skills/`, so both use one copy. `AGENTS.md` no longer
+  repeats that skill's rules, and gains the local-CI rule that only `CLAUDE.md` had.
+
 ## 1.4.0 — 2026-12-11
 
 ### Added

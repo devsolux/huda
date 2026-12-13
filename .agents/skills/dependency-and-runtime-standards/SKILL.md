@@ -16,7 +16,8 @@ a passing check you didn't observe.
   minor of that pin. The release workflow reads the pin through `.github/actions/setup`, so a
   workflow never names a Rust version itself.
   - When you change the pin, update these together: `rust-toolchain.toml`, `rust-version`, the
-    README badge and prerequisites, `docs/dependency-versions.md` and `docs/desktop-build.md`.
+    README badge and prerequisites, `docs/dependency-versions.md`, `docs/desktop-build.md` and
+    the versions in this skill.
   - `make ci` refuses a `rustc` that isn't the pinned one.
   - A Homebrew `cargo` earlier on `PATH` ignores rustup. Put
     `$(dirname "$(rustup which --toolchain 1.100.1 cargo)")` first on `PATH`, or use `./dev.sh`.
