@@ -847,8 +847,8 @@ fn extract_php_new(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
 
 /// Python: tree-sitter-python uses `call` (not `call_expression`) for every
 /// function/method invocation. Without this pass all Python call edges are
-/// silently dropped — README documents Python as Full tier, and module_overview /
-/// impact_analysis / find_dead_code all rely on this edge. Routes and
+/// silently dropped, and module_overview / impact_analysis / find_dead_code all
+/// rely on this edge. Routes and
 /// `from X import Y` are extracted elsewhere.
 fn extract_python_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
     let (node, source) = (ctx.node, ctx.source);
@@ -931,10 +931,10 @@ fn extract_ruby_call(ctx: &CallCtx, results: &mut Vec<ParsedRelation>) {
 /// Java: tree-sitter-java uses `method_invocation` (NOT `call_expression`) for
 /// every method call — `foo()`, `this.foo()`, `obj.foo()`, `Type.foo()`. The
 /// callee name is the `name` field; the optional `object` field is the receiver.
-/// Without this pass ALL Java call edges were silently dropped despite Java being
-/// documented Full tier — callgraph / impact_analysis / find_dead_code all depend
-/// on these edges. Bare callee name mirrors the Python/Ruby arms; downstream
-/// target resolution disambiguates same names.
+/// Without this pass ALL Java call edges were silently dropped, and callgraph /
+/// impact_analysis / find_dead_code all depend on these edges. Bare callee name
+/// mirrors the Python/Ruby arms; downstream target resolution disambiguates same
+/// names.
 ///
 /// Unlike the python/ruby/php/csharp arms this one requires a REAL scope: Java has
 /// no executable file top level, so there is nothing for `<module>` to mean.

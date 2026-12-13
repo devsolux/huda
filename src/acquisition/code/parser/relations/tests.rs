@@ -172,8 +172,8 @@ fn test_extract_java_imports() {
     // to the last (imported-type) segment. Before this fix Java matched no import
     // arm — `import_declaration` was gated to swift — so Java import edges were 0:
     // `<external>` nodes were missing, import-aware call resolution was dead for
-    // Java, and imported classes were false-reported as dead-code. This violated
-    // the CLAUDE.md "Java Full-tier includes imports" claim. INDEX_VERSION 42→43.
+    // Java, and imported classes were false-reported as dead-code.
+    // INDEX_VERSION 42→43.
     let code = "\
 package com.example.app;\n\
 import p.B;\n\
@@ -1361,7 +1361,7 @@ fn test_extract_java_inheritance() {
 
 // Regression: tree-sitter-java uses `method_invocation` (NOT `call_expression`),
 // which had no dispatch arm in walk_for_relations — so every Java call edge was
-// silently dropped even though Java is documented Full tier. Verify bare `foo()`,
+// silently dropped. Verify bare `foo()`,
 // `this.foo()`, and receiver `obj.foo()` all emit calls under the qualified
 // method scope `Svc.run`.
 #[test]
@@ -1767,9 +1767,8 @@ def list_items():
 /// Regression: Python `call` nodes (tree-sitter uses `call`, not `call_expression`)
 /// must produce REL_CALLS edges. Previously dropped because the extractor only
 /// handled `"call_expression"` and `"call" if config.name == "ruby"`, leaving
-/// Python in the default-no-match path. README documents Python as "Full" tier
-/// (calls + imports + inheritance + routes + test markers) — without this,
-/// every Python project shows caller_count=0 and false-positive dead code.
+/// Python in the default-no-match path. Without this, every Python project shows
+/// caller_count=0 and false-positive dead code.
 #[test]
 fn test_extract_python_bare_call() {
     let code = "def caller():\n    return used_fn()\n";
