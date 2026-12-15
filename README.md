@@ -309,14 +309,25 @@ always runs the pinned toolchain, even when another Rust comes first on `PATH`.
 
 ```bash
 rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-./dev.sh doctor   # check the host and toolchain
-./dev.sh check    # workflows, formatting, strict Clippy, source and SQLite checks
-./dev.sh test     # default, headless and all-feature tests
-./dev.sh build    # desktop and helper binaries
-./dev.sh run      # debug desktop
-./dev.sh dmg      # release .app and .dmg, ad-hoc signed for local testing
-./dev.sh all      # check, test, build and package
+./dev.sh doctor     # check the host and toolchain
+./dev.sh setup      # validate optional .env, fetch locked crates and install Git hooks
+./dev.sh check      # workflows, formatting, strict Clippy, source and SQLite checks
+./dev.sh test       # default, headless and all-feature tests
+./dev.sh build      # desktop and helper binaries
+./dev.sh run        # debug desktop
+./dev.sh dmg        # release .app and .dmg, ad-hoc signed for local testing
+./dev.sh all        # check, test, build and package
+./dev.sh clean      # remove package and test output, keep target directories
+./dev.sh clean-all  # also remove target directories, Tauri schemas and mobile build output
 ```
+
+Setup uses `cargo fetch --locked` and `make hooks` (which requires `pre-commit`).
+If a root `.env` exists, setup validates its single-line `KEY=VALUE` syntax before fetching.
+Blank lines, comments, optional `export` and quoted values are supported. The file is read
+without loading its values into the shell.
+
+Cleanup is scoped to the checkout. `clean-all` recognizes Tauri output under `gen/`
+and `src-tauri/gen/`.
 
 Packages are written to `dist/aarch64-apple-darwin/`, and existing packages are never
 overwritten. `check` and `test` run `make lint` and `make test`, the checks the release runs on

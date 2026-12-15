@@ -6,7 +6,7 @@
 #
 # It never commits or pushes (that is `make github-push`).
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "$ROOT"
 TARGET=aarch64-apple-darwin
 FEATURES=desktop,rest
@@ -15,33 +15,65 @@ COMMAND="${1:-help}"
 usage() {
   cat <<'EOF'
 Huda — native macOS Apple Silicon (M1/M2/M3/M4 and later)
-Usage: ./dev.sh {doctor|lock|fmt|check|test|build|run|bundle|dmg|all|help}
-  doctor   Check native arm64 host, Xcode CLI tools, Python, make and pinned Rust.
-  lock     Explicitly resolve and validate a real Cargo.lock (network required).
-  fmt      Format Rust sources using the pinned toolchain (edits source).
-  check    Check workflows, formatting, Clippy for all features, sources (make lint).
-  test     Run default, headless and desktop/REST/optional-adapter Rust tests (make test).
-  build    Build release huda + huda-desktop for aarch64-apple-darwin.
-  run      Run the desktop in debug mode, as Huda.app; no provider or login opt-in implied.
-  bundle   Build and package an ad-hoc-signed Huda.app for local testing.
-  dmg      Build Huda.app + DMG for local testing, not notarized distribution.
-  all      Check + test + build + app/DMG packaging.
+Usage: ./dev.sh <command>
+  doctor     Check native arm64 host, Xcode CLI tools, Python, make and pinned Rust.
+  setup      Validate optional .env, fetch crates from Cargo.lock and install the git hooks.
+  clean      Remove package and test output while keeping target/ directories.
+  clean-all  Also remove every target/ in the checkout, Tauri schemas and mobile build output.
+             Run ./dev.sh setup to fetch dependencies and install hooks again.
+  lock       Explicitly resolve and validate a real Cargo.lock (network required).
+  fmt        Format Rust sources using the pinned toolchain (edits source).
+  check      Check workflows, formatting, Clippy for all features, sources (make lint).
+  test       Run default, headless and desktop/REST/optional-adapter Rust tests (make test).
+  build      Build release huda + huda-desktop for aarch64-apple-darwin.
+  run        Run the desktop in debug mode, as Huda.app; no provider or login opt-in implied.
+  bundle     Build and package an ad-hoc-signed Huda.app for local testing.
+  dmg        Build Huda.app + DMG for local testing, not notarized distribution.
+  all        Check + test + build + app/DMG packaging.
+  help       Show this help.
 Existing package output is not overwritten; move prior dist artifacts explicitly.
 No sudo, global installs, profile reset, autostart registration or model download.
 EOF
 }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
+require_local() { [ -z "${CI:-}" ] || fail 'dev.sh is for local development; CI runs cargo directly.'; }
+clean_output() {
+  if [ -L "$ROOT/${BASH_SOURCE[0]##*/}" ] || [ ! -f Cargo.toml ] || [ ! -f rust-toolchain.toml ]; then
+    fail 'Run cleanup using the dev.sh file in the Huda checkout.'
+  fi
+  local generated=( -path ./dist -o -path ./test-results -o -path ./coverage
+                    -o -name __pycache__ -o -name .pytest_cache )
+  local gen
+  if [ "$COMMAND" = clean-all ]; then
+    generated+=( -o -name target )
+    for gen in ./gen ./src-tauri/gen; do
+      generated+=( -o -path "$gen/schemas"
+                   -o -path "$gen/android/.gradle"
+                   -o -path "$gen/android/build"
+                   -o -path "$gen/android/app/build"
+                   -o -path "$gen/apple/build"
+                   -o -path "$gen/apple/DerivedData" )
+    done
+  fi
+  # Prune Cargo output in clean mode. Physical traversal keeps symlinked directories out of scope.
+  find -P . -type d \( -name .git -prune \
+    -o \( "${generated[@]}" \) -prune -exec rm -rf -- {} + \
+    -o -name target -prune \)
+}
 case "$COMMAND" in help|-h|--help) usage; exit 0;;
-  doctor|lock|fmt|check|test|build|run|bundle|dmg|all) ;;
+  doctor|setup|clean|clean-all|lock|fmt|check|test|build|run|bundle|dmg|all) ;;
   *) usage >&2; fail "Unknown command: $COMMAND";; esac
 [ "$#" -eq 0 ] || fail "Unexpected arguments; no shell-forwarded build or application options are accepted"
+case "$COMMAND" in
+  clean|clean-all) require_local; clean_output; exit 0;;
+esac
 [ "$(uname -s)" = Darwin ] || fail 'This script targets native macOS arm64, not Linux/Windows.'
 [ "$(uname -m)" = arm64 ] || fail 'Use an arm64 terminal and native Rust; x86_64/Rosetta is not supported here.'
 [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1 ] || fail 'Rosetta is not a native arm64 build.'
 command -v xcrun >/dev/null 2>&1 || fail 'Install Apple Command Line Tools explicitly before continuing.'
 xcrun --find clang >/dev/null
 xcrun --sdk macosx --show-sdk-path >/dev/null
-[ -z "${CI:-}" ] || fail 'dev.sh is for local development; CI runs cargo directly.'
+require_local
 # The Python of .python-version (the release uses it) when installed, else python3, never older
 # than 3.13. make gets the same one.
 PYTHON="python$(cut -d. -f1-2 .python-version)"
@@ -95,12 +127,35 @@ if [ "$COMMAND" = lock ]; then
 fi
 if [ "$COMMAND" = fmt ]; then cargo fmt --all; exit 0; fi
 [ -f Cargo.lock ] || fail 'Cargo.lock is absent. Run ./dev.sh lock, review it, then retry.'
+validate_env() {
+  if [ ! -e .env ] && [ ! -L .env ]; then return 0; fi
+  [ -f .env ] || fail '.env must be a readable regular file.'
+  "$PYTHON" - <<'PY'
+import re
+import sys
+
+assignment = re.compile(
+    r"""(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*"""
+    r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]*)(?:[ \t]+#.*)?"""
+)
+try:
+    with open(".env", encoding="utf-8-sig") as env:
+        for number, line in enumerate(env, 1):
+            line = line.strip()
+            if "\0" not in line and (not line or line.startswith("#") or assignment.fullmatch(line)):
+                continue
+            sys.exit(f"ERROR: .env line {number} must be a single KEY=VALUE assignment or a comment.")
+except (OSError, UnicodeError):
+    sys.exit("ERROR: .env must be readable UTF-8.")
+PY
+}
 # The pinned toolchain is first on PATH (above), so make's cargo is the pinned one.
 checks() { make --no-print-directory "$1" CARGO=cargo PYTHON="$PYTHON" CARGO_TARGET="$TARGET"; }
 check() { checks lint; }
 test_project() { checks test; }
 build() { cargo build --locked --release --target "$TARGET" --features "$FEATURES" --bins; }
 case "$COMMAND" in
+  setup) validate_env; cargo fetch --locked; checks hooks;;
   check) check;;
   test) test_project;;
   build) build;;
