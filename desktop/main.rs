@@ -771,6 +771,7 @@ impl Desktop {
             );
         }
         ui.add_space(4.0);
+        let authorized = self.operation.clone();
         let operation = egui::ComboBox::from_id_salt("operation")
             .width(280.0)
             .selected_text(self.operation.as_str())
@@ -780,6 +781,10 @@ impl Desktop {
                 }
             });
         widgets::labelled(&operation.response, "Operation");
+        // An authorization covers the operation and the JSON it was given for, no other.
+        if self.operation != authorized {
+            self.confirm_mutation = false;
+        }
         egui::ScrollArea::vertical()
             .id_salt("editor")
             .max_height(180.0)
@@ -790,6 +795,9 @@ impl Desktop {
                         .desired_rows(7)
                         .desired_width(f32::INFINITY),
                 );
+                if input.changed() {
+                    self.confirm_mutation = false;
+                }
                 widgets::labelled(&input, "Operation input as JSON");
             });
         let write = huda::api::contracts::OPERATIONS

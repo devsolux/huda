@@ -49,6 +49,8 @@
     change is left alone.
   - Disconnecting Codex keeps the comments above Huda's table.
   - The `claude mcp add` command to paste is quoted for the shell.
+- Desktop: authorizing a write covers only the operation and JSON it was given for. The box stayed
+  ticked when either changed.
 
 ## 1.4.0 — 2026-12-11
 
