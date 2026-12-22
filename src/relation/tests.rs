@@ -498,6 +498,46 @@ fn deterministic_dependency_questions_keep_their_direction() {
     }
 }
 #[test]
+fn a_label_inside_another_is_a_seed_only_when_it_is_named_itself() {
+    let mut f = Fixture::new();
+    let epoch = f.store.epochs().unwrap().policy;
+    for (key, name, aliases) in [
+        ("django", "Django", vec![]),
+        ("go", "Go", vec![]),
+        ("python", "Python", vec![]),
+        ("postgres", "PostgreSQL", vec!["Postgres".to_owned()]),
+    ] {
+        let entity = EntityInput {
+            namespace: "demo".into(),
+            kind: "concept".into(),
+            canonical_key: key.into(),
+            name: name.into(),
+            aliases,
+        };
+        let request = EntityRequest {
+            entity,
+            scope: "local".into(),
+            expected_policy_epoch: epoch,
+        };
+        f.store.upsert_entity(&f.caller, request).unwrap();
+    }
+    let entities = f.store.visible_entities(&f.caller).unwrap();
+    let types = f.store.list_types(&f.caller).unwrap();
+    for (question, labels) in [
+        ("Does Django depend on Go?", vec!["Django", "Go"]),
+        ("What does Django depend on?", vec!["Django"]),
+        (
+            "Does PostgreSQL (Postgres) use Python?",
+            vec!["PostgreSQL", "Python"],
+        ),
+    ] {
+        let request: AskRequest = serde_json::from_value(json!({ "question": question })).unwrap();
+        let goal = answer::understand(&request, &entities, &types, &UnavailableModel).unwrap();
+        let seeds: Vec<_> = goal.seeds.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(seeds, labels, "{question}");
+    }
+}
+#[test]
 fn explore_discloses_entities_dropped_by_the_limit() {
     let mut f = Fixture::new();
     let request: super::query::ExploreRequest =

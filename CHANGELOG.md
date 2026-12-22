@@ -37,6 +37,8 @@
 - Relations: a rejected statement no longer keeps statements that its source removed active;
   periods that cannot overlap are no conflict when one of their other bounds is unknown; and one
   type spelled `@1` and `@01` at one anchor is refused as a duplicate, not a storage error.
+- Without a model, a question names every entity in it: "Does Django depend on Go?" lost "Go",
+  because "Django" contains it, and could report the goal as met.
 
 ## 1.4.0 — 2026-12-11
 

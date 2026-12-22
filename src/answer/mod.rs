@@ -134,11 +134,18 @@ fn deterministic_goal(request: &AskRequest, entities: &[EntityView]) -> Result<G
             .collect();
         matches.sort_by_key(|label| std::cmp::Reverse(label.len()));
         let mut selected: Vec<String> = Vec::new();
+        // The longest label takes its words out of the question, so a label inside it is not a
+        // second seed, while one that is also named by itself ("Django" and "Go") is.
+        let mut rest = lower.clone();
         for label in matches {
-            if !selected
-                .iter()
-                .any(|old| old.to_lowercase().contains(&label.to_lowercase()))
-            {
+            let key = label.to_lowercase();
+            if !bounded_label_match(&rest, &key) {
+                continue;
+            }
+            rest = rest.replace(&key, " \u{0} ");
+            // Two names of one entity are one seed.
+            let named = named_by(entities, &label);
+            if !selected.iter().any(|old| named_by(entities, old) == named) {
                 selected.push(label);
             }
         }
@@ -226,6 +233,15 @@ fn split_seeds(text: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+        .collect()
+}
+/// The entities that carry `label`, in any case.
+fn named_by<'a>(entities: &'a [EntityView], label: &str) -> BTreeSet<&'a str> {
+    let label = label.to_lowercase();
+    entities
+        .iter()
+        .filter(|entity| entity.labels.iter().any(|l| l.to_lowercase() == label))
+        .map(|entity| entity.entity_id.as_str())
         .collect()
 }
 fn bounded_label_match(text: &str, label: &str) -> bool {
