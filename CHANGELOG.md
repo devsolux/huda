@@ -34,6 +34,9 @@
     meet its goal, and left the name ambiguous for later questions.
   - A Wikipedia page rendered again without an edit is a new capture instead of a failed job.
   - A provider timeout ends the job as `partial` with its report, as documented. Most failed it.
+- Relations: a rejected statement no longer keeps statements that its source removed active;
+  periods that cannot overlap are no conflict when one of their other bounds is unknown; and one
+  type spelled `@1` and `@01` at one anchor is refused as a duplicate, not a storage error.
 
 ## 1.4.0 — 2026-12-11
 

@@ -311,6 +311,9 @@ impl Store {
         } else {
             policy.auto_admit_structured
         };
+        // A raw proposal, or a type that is unknown or not admitted, means the scope was not
+        // wholly read. A refresh that waits for review was read: its statement is known.
+        let mut fully_enumerated = batch.raw_proposals.is_empty();
         let mut retained = BTreeSet::new();
         let mut affected = BTreeSet::new();
         let mut result = ImportResult {
@@ -335,6 +338,7 @@ impl Store {
                 } else {
                     "type_unknown"
                 };
+                fully_enumerated = false;
                 result.proposal_ids.push(insert_proposal(
                     &tx,
                     caller,
@@ -356,6 +360,12 @@ impl Store {
                     &relation_id,
                     &batch.extractor_digest,
                 ),
+            )?;
+            // Bounds compare the type as it was typed; `@01` and `@1` are one type.
+            require(
+                !retained.contains(&assertion_id),
+                "INVALID_INPUT",
+                "Duplicate assertion anchors in batch",
             )?;
             let previous_scope: Option<String> = tx
                 .query_row(
@@ -458,8 +468,7 @@ impl Store {
                 t,
             )?);
         }
-        // A proposal/unsupported row means the scope was not successfully enumerated.
-        let complete = batch.complete && active && result.proposal_ids.is_empty();
+        let complete = batch.complete && active && fully_enumerated;
         if complete {
             let mut statement=tx.prepare("SELECT assertion_id,relation_id FROM relation_assertions WHERE source_key=?1 AND extraction_scope_key=?2 AND current_status IN ('active','proposed')")?;
             let old = statement

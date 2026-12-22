@@ -667,6 +667,34 @@ fn opposite_polarity_is_disclosed_as_a_conflict_and_blocks_goal_coverage() {
 }
 
 #[test]
+fn periods_that_cannot_overlap_are_no_conflict() {
+    for (positive, negative, conflicts) in [
+        // "True until 2000, false since 3000": the unknown end does not matter.
+        ((Some(1_000), Some(2_000)), (Some(3_000), None), 0),
+        ((None, Some(2_000)), (Some(2_000), None), 0),
+        ((Some(1_000), None), (Some(3_000), None), 1),
+        ((Some(1_000), Some(4_000)), (Some(3_000), Some(5_000)), 1),
+    ] {
+        let mut f = Fixture::new();
+        let valid = |(start, end)| Some(ValidTime { start, end });
+        let mut request = f.request("positive");
+        request.relation.valid_time = valid(positive);
+        f.store.assert_relation(&f.caller, request).unwrap();
+        let mut request = f.request("negative");
+        request.relation.polarity = Polarity::Negative;
+        request.relation.valid_time = valid(negative);
+        f.store.assert_relation(&f.caller, request).unwrap();
+        let goal = f.goal();
+        let context = f.store.query_goal(&f.caller, goal).unwrap();
+        assert_eq!(
+            context.conflicts.len(),
+            conflicts,
+            "{positive:?} {negative:?}"
+        );
+    }
+}
+
+#[test]
 fn valid_time_outside_the_requested_instant_is_not_coverage() {
     let mut f = Fixture::new();
     let mut request = f.request("timed");
@@ -1420,6 +1448,53 @@ fn a_rejected_assertion_stays_rejected_when_its_source_refreshes() {
         )
         .unwrap();
     assert_eq!(status, "rejected");
+}
+#[test]
+fn a_rejected_statement_does_not_keep_removed_ones_alive() {
+    let mut f = Fixture::new();
+    f.admit(false);
+    let mut both = f.data();
+    let mut second = both.assertions[0].clone();
+    second.anchor = "second".into();
+    second
+        .relation
+        .qualifiers
+        .insert("environment".into(), Literal::String("staging".into()));
+    both.assertions.push(second);
+    let batch = f.batch("1", 0, true, both.clone());
+    let proposed = f.store.publish_source(&f.caller, batch).unwrap().published;
+    for (published, approve) in proposed.iter().zip([false, true]) {
+        let request = super::publish::ReviewAssertionRequest {
+            assertion_id: published.assertion_id.clone(),
+            expected_version: published.assertion_version,
+            expected_policy_epoch: f.store.epochs().unwrap().policy,
+            approve,
+        };
+        f.store.review_assertion(&f.caller, request).unwrap();
+    }
+    f.admit(true);
+    // The rejected statement is still in the source, the approved one is gone.
+    both.assertions.truncate(1);
+    let batch = f.batch("2", 1, true, both);
+    let refreshed = f.store.publish_source(&f.caller, batch).unwrap();
+    assert_eq!(refreshed.proposal_ids.len(), 1);
+    assert_eq!(
+        refreshed.withdrawn_assertion_ids,
+        [proposed[1].assertion_id.clone()]
+    );
+}
+#[test]
+fn one_type_spelled_twice_is_a_duplicate_anchor() {
+    let mut f = Fixture::new();
+    f.admit(true);
+    let mut data = f.data();
+    let mut twin = data.assertions[0].clone();
+    twin.relation.relation_type = "core:DEPENDS_ON@01".into();
+    twin.epistemic_kind = EpistemicKind::Extracted;
+    data.assertions.push(twin);
+    let batch = f.batch("1", 0, true, data);
+    let error = f.store.publish_source(&f.caller, batch).unwrap_err();
+    assert_eq!(error.code, "INVALID_INPUT");
 }
 #[test]
 fn unchanged_content_captured_again_is_fresh_again() {

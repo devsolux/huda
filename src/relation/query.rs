@@ -1143,24 +1143,22 @@ fn detect_conflicts(relations: &[RelationView], goal: &GoalSpec) -> Vec<Conflict
             {
                 continue;
             }
-            let time_known = match (&a.relation.valid_time, &b.relation.valid_time) {
-                (
-                    Some(ValidTime {
-                        start: Some(a0),
-                        end: Some(a1),
-                    }),
-                    Some(ValidTime {
-                        start: Some(b0),
-                        end: Some(b1),
-                    }),
-                ) => {
-                    if a1 <= b0 || b1 <= a0 {
-                        continue;
-                    }
-                    true
-                }
-                _ => false,
+            let bounds = |time: &Option<ValidTime>| {
+                time.as_ref()
+                    .map_or((None, None), |time| (time.start, time.end))
             };
+            let ((a0, a1), (b0, b1)) = (
+                bounds(&a.relation.valid_time),
+                bounds(&b.relation.valid_time),
+            );
+            // One end at or before the other start rules out an overlap, whatever is unknown.
+            let ends_before = |end: Option<_>, start: Option<_>| {
+                end.zip(start).is_some_and(|(end, start)| end <= start)
+            };
+            if ends_before(a1, b0) || ends_before(b1, a0) {
+                continue;
+            }
+            let time_known = [a0, a1, b0, b1].iter().all(Option::is_some);
             let definite = time_known
                 && a.relation.condition.evaluate(&goal.facts) == Truth::True
                 && b.relation.condition.evaluate(&goal.facts) == Truth::True;
