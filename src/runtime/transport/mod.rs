@@ -8,9 +8,35 @@ mod windows;
 #[cfg(windows)]
 pub(super) use windows::{Listener, Stream};
 
+/// What a cancelled read or write returns. Not `Interrupted`: `write_all` and `read_exact` retry
+/// that one, so a request cancelled while its frame is written would never end.
+#[cfg(any(windows, test))]
+fn cancelled() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::ConnectionAborted,
+        "Private IPC operation was cancelled",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_write_ends_write_all() {
+        struct Cancelled(u32);
+        impl Write for Cancelled {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                self.0 += 1;
+                assert!(self.0 < 100, "write_all retried a cancelled write");
+                Err(cancelled())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(Cancelled(0).write_all(b"frame").is_err());
+    }
     use crate::runtime::Profile;
     use std::io::{Read, Write};
     use std::sync::mpsc;

@@ -78,14 +78,11 @@ impl Operation {
         loop {
             if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
                 self.cancel_and_drain(pipe);
-                return Err(io::Error::new(
-                    if cancelled.load(Ordering::Acquire) {
-                        io::ErrorKind::Interrupted
-                    } else {
-                        io::ErrorKind::TimedOut
-                    },
-                    "Private IPC operation ended",
-                ));
+                return Err(if cancelled.load(Ordering::Acquire) {
+                    super::cancelled()
+                } else {
+                    io::Error::new(io::ErrorKind::TimedOut, "Private IPC operation ended")
+                });
             }
             // SAFETY: the event is owned for the full wait and operation duration.
             let wait = unsafe { WaitForSingleObject(self.overlapped.hEvent, 10) };
@@ -217,7 +214,7 @@ impl Read for Stream {
             return Ok(0);
         }
         if self.cancelled.load(Ordering::Acquire) {
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err(super::cancelled());
         }
         let count = data.len().min(u32::MAX as usize) as u32;
         let mut operation = Operation::new()?;
@@ -258,7 +255,7 @@ impl Write for Stream {
             return Ok(0);
         }
         if self.cancelled.load(Ordering::Acquire) {
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err(super::cancelled());
         }
         let count = data.len().min(u32::MAX as usize) as u32;
         let mut operation = Operation::new()?;

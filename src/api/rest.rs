@@ -38,9 +38,11 @@ impl RestServer {
     }
     pub fn serve(self, app: App, shutdown: Arc<AtomicBool>) -> Result<()> {
         let active = Arc::new(AtomicUsize::new(0));
+        let mut failures = crate::runtime::AcceptFailures::default();
         while !shutdown.load(Ordering::Acquire) {
             match self.accept() {
                 Ok((stream, peer)) => {
+                    failures.reset();
                     if !peer.ip().is_loopback() {
                         drop(stream);
                         continue;
@@ -66,17 +68,12 @@ impl RestServer {
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    failures.reset();
                     std::thread::sleep(Duration::from_millis(25))
                 }
                 // A peer that resets before accept fails only itself; dropping the listener
                 // here would free the port for another local process.
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::ConnectionAborted
-                            | std::io::ErrorKind::ConnectionReset
-                            | std::io::ErrorKind::Interrupted
-                    ) => {}
+                Err(_) if failures.retry() => std::thread::sleep(Duration::from_millis(25)),
                 Err(error) => return Err(error.into()),
             }
         }
@@ -186,6 +183,7 @@ fn read_chunk(
 }
 fn handle(app: &App, mut stream: TcpStream, port: u16) -> Result<()> {
     let correlation = random_id("http")?;
+    let mut request_read = false;
     let result = (|| -> Result<(u16, Value)> {
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut bytes = Vec::new();
@@ -251,6 +249,7 @@ fn handle(app: &App, mut stream: TcpStream, port: u16) -> Result<()> {
             let remaining = total - bytes.len();
             read_chunk(&mut stream, &mut bytes, deadline, remaining)?;
         }
+        request_read = true;
         let (operation, path_args) = route(&head.verb, &head.target)?;
         let mut payload = if head.verb == "POST" {
             serde_json::from_slice::<Value>(&bytes[head.body_at..])?
@@ -318,7 +317,28 @@ fn handle(app: &App, mut stream: TcpStream, port: u16) -> Result<()> {
             json!({"code":error.code,"message":error.message,"correlation_id":correlation}),
         ),
     };
-    write_response(&mut stream, status, &value, &correlation)
+    write_response(&mut stream, status, &value, &correlation)?;
+    if !request_read {
+        discard_request(&mut stream);
+    }
+    Ok(())
+}
+/// Reads away the rest of a request that was refused early. Closing a socket with unread bytes
+/// resets the connection, and the client then loses the answer that says why.
+fn discard_request(stream: &mut TcpStream) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let mut chunk = [0u8; 16 * 1024];
+    while let Some(remaining) = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+    {
+        if stream.set_read_timeout(Some(remaining)).is_err()
+            || !matches!(stream.read(&mut chunk), Ok(read) if read > 0)
+        {
+            break;
+        }
+    }
 }
 fn route(verb: &str, target: &str) -> Result<(&'static str, Map<String, Value>)> {
     require(
@@ -375,6 +395,8 @@ fn route(verb: &str, target: &str) -> Result<(&'static str, Map<String, Value>)>
         for (pattern, segment) in expected.iter().zip(&actual) {
             if pattern.starts_with('{') && pattern.ends_with('}') {
                 let key = &pattern[1..pattern.len() - 1];
+                // `&` and `+` have a meaning in a query but none in a path.
+                let segment = segment.replace('&', "%26").replace('+', "%2B");
                 let encoded = reqwest::Url::parse(&format!("http://127.0.0.1/?value={segment}"))
                     .map_err(|_| Error::invalid("Invalid path identifier"))?;
                 let value = encoded
@@ -526,6 +548,20 @@ mod tests {
         let (status, body) = exchange(get("/api/v1/relation-types", &host, Some(&owner)));
         assert_eq!(status, 200);
         assert!(body.as_array().is_some_and(|types| !types.is_empty()));
+
+        // A refusal before the body is read still reaches a client that sends the whole body.
+        let body = "x".repeat(400_000);
+        for _ in 0..5 {
+            let (status, answer) = exchange(format!(
+                "POST /api/v1/entities HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                "w".repeat(64),
+                body.len()
+            ));
+            assert_eq!(
+                (status, answer["code"].as_str()),
+                (401, Some("AUTH_REQUIRED"))
+            );
+        }
     }
     #[test]
     fn accepted_connection_blocks_until_late_request_bytes_arrive() {
@@ -580,5 +616,12 @@ mod tests {
             "expand_knowledge"
         );
         assert!(route("DELETE", "/api/v1/assertions/a?assertion_id=b").is_err());
+        assert_eq!(
+            route("DELETE", "/api/v1/assertions/a%3Ab").unwrap().1["assertion_id"],
+            "a:b"
+        );
+        // Not read as the assertion `a`.
+        assert!(route("DELETE", "/api/v1/assertions/a&b").is_err());
+        assert!(route("DELETE", "/api/v1/assertions/a+b").is_err());
     }
 }

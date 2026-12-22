@@ -323,9 +323,11 @@ pub fn serve_announced(
     let mut listener = Listener::bind(&profile)?;
     ready();
     let clients = Arc::new(AtomicUsize::new(0));
+    let mut failures = super::AcceptFailures::default();
     while !shutdown.load(Ordering::Acquire) {
         match listener.accept() {
             Ok(stream) => {
+                failures.reset();
                 if clients
                     .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                         (n < 16).then_some(n + 1)
@@ -347,16 +349,21 @@ pub fn serve_announced(
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(25))
+                failures.reset();
+                // Checked right after `accept` found nobody waiting, not after the sleep, when a
+                // client may be.
+                if idle_seconds > 0
+                    && clients.load(Ordering::Acquire) == 0
+                    && app.running_jobs() == 0
+                    && now_ms().saturating_sub(app.last_activity())
+                        > idle_seconds.saturating_mul(1000)
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
             }
+            Err(_) if failures.retry() => std::thread::sleep(Duration::from_millis(25)),
             Err(error) => return Err(error.into()),
-        }
-        if idle_seconds > 0
-            && clients.load(Ordering::Acquire) == 0
-            && app.running_jobs() == 0
-            && now_ms().saturating_sub(app.last_activity()) > idle_seconds.saturating_mul(1000)
-        {
-            break;
         }
     }
     shutdown.store(true, Ordering::Release);

@@ -51,6 +51,9 @@
   - The `claude mcp add` command to paste is quoted for the shell.
 - Desktop: authorizing a write covers only the operation and JSON it was given for. The box stayed
   ticked when either changed.
+- Core and REST: a failed `accept` no longer ends the listener at once, a REST request refused
+  before its body was read still gets its answer, a REST path segment with `&` or `+` is not cut,
+  and on Windows cancelling a request while it is written no longer spins forever.
 
 ## 1.4.0 — 2026-12-11
 
