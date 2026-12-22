@@ -54,6 +54,7 @@
 - Core and REST: a failed `accept` no longer ends the listener at once, a REST request refused
   before its body was read still gets its answer, a REST path segment with `&` or `+` is not cut,
   and on Windows cancelling a request while it is written no longer spins forever.
+- The Linux Bridge starts for a user who already runs more than 64 threads.
 
 ## 1.4.0 — 2026-12-11
 

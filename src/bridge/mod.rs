@@ -393,6 +393,33 @@ fn capture_process(
         "A qualified native subprocess sandbox is required for Bridge capture; no unsandboxed fallback",
     ))
 }
+/// The threads of a process, from its `/proc/<pid>/status`, when it runs as `uid`.
+#[cfg(any(target_os = "linux", test))]
+fn threads_of(status: &str, uid: u32) -> u64 {
+    let field = |name: &str| {
+        let line = status.lines().find_map(|line| line.strip_prefix(name))?;
+        line.split_whitespace().next()?.parse::<u64>().ok()
+    };
+    if field("Uid:") == Some(uid.into()) {
+        field("Threads:").unwrap_or(0)
+    } else {
+        0
+    }
+}
+/// Every thread this user runs. `RLIMIT_NPROC` counts them all, not only the sandbox's, so a
+/// fixed limit below that number keeps bubblewrap from starting at all.
+#[cfg(target_os = "linux")]
+fn threads_of_this_user() -> u64 {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("status")).ok())
+        .map(|status| threads_of(&status, uid))
+        .sum()
+}
 #[cfg(target_os = "linux")]
 fn capture_process(app: &App, caller: &Caller, config: &BridgeConfig, epoch: u64) -> Result<Value> {
     use std::io::{BufReader, Read};
@@ -490,15 +517,17 @@ fn capture_process(app: &App, caller: &Caller, config: &BridgeConfig, epoch: u64
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    // Room for 64 more threads than the user has now.
+    let threads = threads_of_this_user() + 64;
     // SAFETY: child hook only calls async-signal-safe setrlimit; no allocation or locks.
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             for (resource, limit) in [
                 (libc::RLIMIT_CPU, 15),
                 (libc::RLIMIT_AS, 1024 * 1024 * 1024),
                 (libc::RLIMIT_FSIZE, 16 * 1024 * 1024),
                 (libc::RLIMIT_NOFILE, 64),
-                (libc::RLIMIT_NPROC, 64),
+                (libc::RLIMIT_NPROC, threads),
             ] {
                 let value = libc::rlimit {
                     rlim_cur: limit,
@@ -656,6 +685,13 @@ fn capture_process(app: &App, caller: &Caller, config: &BridgeConfig, epoch: u64
 mod tests {
     use super::*;
     use crate::acquisition::admission::StructuredAssertion;
+    #[test]
+    fn only_the_users_own_threads_are_counted() {
+        let status = "Name:\tx\nUid:\t1000\t0\t0\t0\nGid:\t5\t5\t5\t5\nThreads:\t12\n";
+        assert_eq!(threads_of(status, 1000), 12);
+        assert_eq!(threads_of(status, 0), 0);
+        assert_eq!(threads_of("", 0), 0);
+    }
     #[test]
     fn bridge_output_cannot_cite_evidence_and_is_extracted() {
         let relation: RelationInput = serde_json::from_value(json!({
