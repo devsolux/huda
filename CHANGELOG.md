@@ -55,6 +55,8 @@
   before its body was read still gets its answer, a REST path segment with `&` or `+` is not cut,
   and on Windows cancelling a request while it is written no longer spins forever.
 - The Linux Bridge starts for a user who already runs more than 64 threads.
+- `make ci-push`, the pre-push check, refuses a worktree with untracked files, and
+  `make github-pull` fails when it cannot read origin instead of reporting nothing to pull.
 
 ## 1.4.0 — 2026-12-11
 

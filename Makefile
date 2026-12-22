@@ -195,7 +195,7 @@ ci-push: require-repo
 	if [ -f $(CI_STAMP) ] && [ "$$(cat $(CI_STAMP))" = "$$TREE" ]; then \
 		echo "make ci already passed on this tree ($$TREE)"; exit 0; \
 	fi; \
-	if [ "$$(git rev-parse "$$REF^{commit}")" != "$$(git rev-parse HEAD)" ] || ! git diff --quiet HEAD --; then \
+	if [ "$$(git rev-parse "$$REF^{commit}")" != "$$(git rev-parse HEAD)" ] || [ "$$( $(WORKTREE_TREE) )" != "$$TREE" ]; then \
 		echo "error: the worktree is not the commit being pushed ($$REF). Commit or stash the changes, or check out that commit, and push again."; \
 		exit 1; \
 	fi; \
@@ -322,7 +322,10 @@ github-verify: require-repo ## Show remotes and branches; fail if any branch but
 # - The worktree must be clean before anything is changed.
 github-pull: require-main require-origin ## Bring origin/main into main (fast-forward, else a normal merge)
 	@$(STRICT); \
-	git fetch origin main 2>/dev/null || { echo "origin has no main yet; nothing to pull."; exit 0; }; \
+	FOUND=0; git ls-remote --exit-code --heads origin main >/dev/null || FOUND=$$?; \
+	if [ "$$FOUND" = 2 ]; then echo "origin has no main yet; nothing to pull."; exit 0; fi; \
+	if [ "$$FOUND" != 0 ]; then echo "error: origin cannot be read; nothing was pulled."; exit 1; fi; \
+	git fetch origin main; \
 	LOCAL=$$(git rev-parse --verify --quiet HEAD || true); \
 	REMOTE=$$(git rev-parse --verify --quiet refs/remotes/origin/main || true); \
 	if [ -z "$$REMOTE" ]; then \
