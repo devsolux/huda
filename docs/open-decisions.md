@@ -81,7 +81,8 @@ waits for a maintainer decision. Nothing here is a qualified result.
   quota applies, and history has no erasure path. A principal with `ingest` on an admitted
   source can therefore grow the database without bound, about 1 MiB per call.
 - **Options:**
-  - Return the previous result when a capture's SHA-256 and revision equal the current head.
+  - Return the previous result when a capture's SHA-256 and revision equal the current head. The
+    head's `expires_at` must still move, or a provider's relations stay stale after their TTL.
   - Store capture bodies once per SHA-256.
   - Add a per-actor size or rate quota.
 - **Constraint:** content-addressed storage is a schema change (see 1). A quota needs a policy
@@ -153,3 +154,32 @@ waits for a maintainer decision. Nothing here is a qualified result.
   defects today, but this layer must omit the schema or wrap the result for older clients.
 - **Recommendation:** the narrow layer, as one commit that also amends the rule. Without it the
   client list works but no measured client can use Huda.
+
+## 10. Refresh of a reviewed assertion
+
+- **Evidence:** without auto-admission, a new revision of a source stores an approved or rejected
+  statement as a `refresh_requires_review` proposal (`publish_source`), and the head still names
+  the old revision, so it is stale. No operation takes a proposal ID, and `review_assertion`
+  accepts only a `proposed` head, so it answers `VERSION_CONFLICT`. A source under manual review
+  therefore loses each approved fact at its next import. The ways out are auto-admission, or
+  withdrawing, re-admitting and reviewing the whole source again.
+- **Options:**
+  - Let `review_assertion` accept an active or rejected head with a pending refresh, and append a
+    version at the new revision. The proposal must then record that revision.
+  - Carry an approval forward when relation, evidence and epistemic kind are unchanged. The
+    assertion ID already pins source, anchor, relation and extractor.
+- **Constraint:** `disabling_auto_admission_does_not_downgrade_accepted_head` expects a proposal
+  for an unchanged statement, so the second option changes a tested rule.
+- **Recommendation:** the first option. The reviewer stays the only authority.
+
+## 11. A time that only the model read
+
+- **Evidence:** `understand` (`src/answer/mod.rs`) replaces the model's `valid_at` with the
+  request's, which is empty for `huda ask`. "What did X depend on in 2019?" is then answered
+  without a time: a relation valid only from 2001 to 2005 can meet the goal, and nothing says that
+  the year was dropped.
+- **Options:**
+  - Use the model's time when the request has none. Coverage only becomes stricter, but a time the
+    model invents hides facts, also those without a period.
+  - Keep dropping it, and add an entry to `unknowns` that names the time.
+- **Recommendation:** the second option until question understanding has gold results.
