@@ -42,6 +42,13 @@
 - `huda mcp stdio` answers a blank, non-UTF-8 or oversized line, a batch and a bare value with an
   error and goes on. The first three ended the server and every request in flight, and the last
   two got no answer.
+- AI clients:
+  - When Claude Code's own command fails to add the new entry, the old one is put back, or the
+    error says that it is gone. An entry without a command, or a disabled one, is replaced.
+  - The backup of a client's file is whole or absent, and a file that the client saves during a
+    change is left alone.
+  - Disconnecting Codex keeps the comments above Huda's table.
+  - The `claude mcp add` command to paste is quoted for the shell.
 
 ## 1.4.0 — 2026-12-11
 

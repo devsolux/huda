@@ -19,6 +19,14 @@ pub fn unavailable() -> Error {
     )
 }
 
+/// The old entry is gone and the new one is not there.
+pub fn entry_lost() -> Error {
+    Error::new(
+        "CLIENT_CLI_UNAVAILABLE",
+        "The client's own command removed the old entry and then failed to add the new one; connect again, or paste the command by hand",
+    )
+}
+
 /// Waits at most `limit`, and kills what overruns it.
 fn status_within(mut command: Command, limit: Duration) -> Option<ExitStatus> {
     let mut child = command

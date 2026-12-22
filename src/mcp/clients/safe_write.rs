@@ -75,20 +75,17 @@ fn back_up(path: &Path, target: &Path, current: &str) -> Result<()> {
     let mut backup = path.as_os_str().to_os_string();
     backup.push(BACKUP_SUFFIX);
     let backup = PathBuf::from(backup);
-    let mut file = match private_new_file(&backup) {
-        Ok(file) => file,
-        Err(_) if fs::symlink_metadata(&backup).is_ok() => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    file.write_all(current.as_bytes())?;
-    file.sync_all()?;
-    fs::set_permissions(&backup, fs::metadata(target)?.permissions())?;
-    Ok(())
+    if fs::symlink_metadata(&backup).is_ok() {
+        return Ok(());
+    }
+    // Whole or absent: a backup cut short by a full disk would pass for the original later.
+    replace(&backup, current, target, None)
 }
 
 /// Writes beside `target`, so the rename stays on one file system and the file is whole at every
-/// moment. A new file is owner-only.
-fn replace(target: &Path, text: &str) -> Result<()> {
+/// moment. It gets the permissions of `like`; without that file it is owner-only. With
+/// `expected`, a target that no longer holds that text is left alone.
+fn replace(target: &Path, text: &str, like: &Path, expected: Option<&str>) -> Result<()> {
     let name = target
         .file_name()
         .ok_or_else(unsafe_file)?
@@ -100,8 +97,15 @@ fn replace(target: &Path, text: &str) -> Result<()> {
         let mut file = private_new_file(&temporary)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        if let Ok(metadata) = fs::metadata(target) {
+        if let Ok(metadata) = fs::metadata(like) {
             fs::set_permissions(&temporary, metadata.permissions())?;
+        }
+        if let Some(expected) = expected {
+            require(
+                read_or_empty(target)? == expected,
+                "CLIENT_CONFIG_UNSAFE",
+                "This client's file changed while it was being edited, so it was left alone; try again",
+            )?;
         }
         fs::rename(&temporary, target)?;
         Ok(())
@@ -135,7 +139,7 @@ pub fn update(path: &Path, edit: impl FnOnce(&str) -> Result<Option<String>>) ->
         create_private_folder(parent)?;
     }
     back_up(path, &target, &current)?;
-    replace(&target, &updated)?;
+    replace(&target, &updated, &target, Some(&current))?;
     require(
         read_or_empty(&target)? == updated,
         "CLIENT_CONFIG_UNSAFE",
@@ -186,6 +190,49 @@ mod tests {
         update(&path, added).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "original++");
         assert_eq!(fs::read_to_string(backup_of(&path)).unwrap(), "original");
+    }
+
+    #[test]
+    fn a_change_the_client_makes_meanwhile_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.json");
+        fs::write(&path, "original").unwrap();
+        let error = update(&path, |current| {
+            fs::write(&path, "saved by the client").unwrap();
+            added(current)
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "CLIENT_CONFIG_UNSAFE");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "saved by the client");
+        let names = fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!(names, 2, "the file and its backup, no temporary file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backup_that_cannot_be_written_leaves_no_part_of_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let linked = tempfile::tempdir().unwrap();
+        // The backup goes beside the link, the change beside the file it points to.
+        let target = folder.path().join("config.json");
+        let path = linked.path().join("config.json");
+        fs::write(&target, "original").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let mode = |mode| fs::Permissions::from_mode(mode);
+        fs::set_permissions(linked.path(), mode(0o500)).unwrap();
+        let refused = update(&path, added);
+        fs::set_permissions(linked.path(), mode(0o700)).unwrap();
+        // The superuser may write anywhere, so there is nothing to see as root.
+        if refused.is_err() {
+            assert_eq!(fs::read_to_string(&target).unwrap(), "original");
+            assert!(!backup_of(&path).exists());
+        }
+        fs::set_permissions(&target, mode(0o640)).unwrap();
+        fs::remove_file(backup_of(&path)).ok();
+        update(&path, added).unwrap();
+        let backup = fs::metadata(backup_of(&path)).unwrap();
+        assert_eq!(backup.permissions().mode() & 0o777, 0o640);
     }
 
     #[test]

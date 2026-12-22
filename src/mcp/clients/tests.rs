@@ -315,6 +315,10 @@ fn a_windows_path_loses_its_verbatim_prefix() {
         PathBuf::from(r"C:\Huda\huda.exe")
     );
     assert_eq!(
+        without_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\huda.exe")),
+        PathBuf::from(r"\\server\share\huda.exe")
+    );
+    assert_eq!(
         without_verbatim_prefix(PathBuf::from("/usr/bin/huda")),
         PathBuf::from("/usr/bin/huda")
     );
@@ -381,6 +385,67 @@ mod own_command {
         );
         connect_cli(&program, &status, &scratch.server, ClientId::ClaudeCode).unwrap();
         assert!(calls(&scratch).starts_with("mcp remove Huda -s user\nmcp add "));
+    }
+
+    #[test]
+    fn an_entry_without_a_command_still_holds_the_name() {
+        for taken in [
+            r#"{ "mcpServers": { "Huda": { "type": "http", "url": "https://example.invalid" } } }"#,
+            r#"{ "mcpServers": { "Huda": { "command": "/opt/huda/huda", "disabled": true } } }"#,
+        ] {
+            let scratch = Scratch::new();
+            let program = fake_claude(&scratch, GOOD);
+            let status = scratch.path(Place::Home(".claude.json"));
+            scratch.write(Place::Home(".claude.json"), taken);
+            connect_cli(&program, &status, &scratch.server, ClientId::ClaudeCode).unwrap();
+            assert!(calls(&scratch).starts_with("mcp remove Huda -s user\nmcp add "));
+        }
+    }
+
+    #[test]
+    fn a_failed_repair_puts_the_old_entry_back_or_says_it_is_gone() {
+        for (accepts, message) in [
+            ("/moved/huda", "nothing was changed"),
+            ("nothing", "removed the old entry"),
+        ] {
+            let scratch = Scratch::new();
+            let program = scratch.home.path().join("claude");
+            let log = scratch.home.path().join("calls");
+            // Adds only an entry that names `accepts`.
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n[ \"$2\" = remove ] && exit 0\ncase \"$*\" in *'-- {accepts}'*) exit 0;; esac\nexit 1\n",
+                log.display()
+            );
+            fs::write(&program, script).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+            let status = scratch.path(Place::Home(".claude.json"));
+            scratch.write(
+                Place::Home(".claude.json"),
+                r#"{ "mcpServers": { "Huda": { "command": "/moved/huda", "args": ["mcp", "a b"] } } }"#,
+            );
+            let error =
+                connect_cli(&program, &status, &scratch.server, ClientId::ClaudeCode).unwrap_err();
+            assert_eq!(error.code, "CLIENT_CLI_UNAVAILABLE");
+            assert!(error.message.contains(message), "{}", error.message);
+            assert!(calls(&scratch).ends_with("Huda -- /moved/huda mcp a b\n"));
+        }
+    }
+
+    #[test]
+    fn the_pasted_command_gives_the_shell_the_same_words() {
+        let server = server("/opt/it's $HOME/huda", Some("/home/me/Work Notes/huda"));
+        let entry = catalog_entry(ClientId::ClaudeCode).unwrap();
+        let snippet = snippet_for(entry, &server);
+        let words = snippet.split_once(" -- ").unwrap().1;
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("printf '%s\\n' {words}")])
+            .output()
+            .unwrap();
+        let read = String::from_utf8(output.stdout).unwrap();
+        let expected = std::iter::once(server.command())
+            .chain(server.args(ClientId::ClaudeCode))
+            .collect::<Vec<_>>();
+        assert_eq!(read.lines().collect::<Vec<_>>(), expected);
     }
 
     #[test]

@@ -90,6 +90,11 @@ fn server_object(current: &str, shape: JsonShape, name: &str) -> Option<CstObjec
         .object_value(name)
 }
 
+/// Whether the name is taken, by an entry of any kind: a disabled or remote one has no command.
+pub fn has_server(current: &str, shape: JsonShape, name: &str) -> bool {
+    server_object(current, shape, name).is_some()
+}
+
 /// The command of this server's entry, read from the parsed file, so a comment never counts. A
 /// disabled entry is not a connection.
 pub fn server_command(current: &str, shape: JsonShape, name: &str) -> Option<String> {

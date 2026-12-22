@@ -26,7 +26,7 @@ pub(super) fn server_command(format: Format, current: &str) -> Option<String> {
     }
 }
 
-fn server_args(format: Format, current: &str) -> Vec<String> {
+pub(super) fn server_args(format: Format, current: &str) -> Vec<String> {
     match format {
         Format::Json(shape) => json_config::server_args(current, shape, SERVER_NAME),
         Format::Toml => toml_config::server_args(current, SERVER_NAME),

@@ -27,6 +27,72 @@ fn with_line_ending(text: &str, line_ending: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', line_ending)
 }
 
+/// The least position after `after` of a table with a header of its own.
+fn next_position(table: &Table, after: isize) -> Option<isize> {
+    let of = |table: &Table| {
+        let own = table
+            .position()
+            .filter(|at| *at > after && !table.is_implicit() && !table.is_dotted());
+        own.into_iter().chain(next_position(table, after)).min()
+    };
+    table
+        .iter()
+        .filter_map(|(_, item)| match item {
+            Item::Table(table) => of(table),
+            Item::ArrayOfTables(tables) => tables.iter().filter_map(of).min(),
+            _ => None,
+        })
+        .min()
+}
+
+/// Puts `comments` above the header of the table at `position`.
+fn put_above(table: &mut Table, position: isize, comments: &str) {
+    let above = |table: &mut Table| {
+        if table.position() == Some(position) && !table.is_implicit() && !table.is_dotted() {
+            let own = table.decor().prefix().and_then(|prefix| prefix.as_str());
+            let both = format!("{comments}{}", own.unwrap_or_default());
+            table.decor_mut().set_prefix(both);
+        }
+        put_above(table, position, comments);
+    };
+    for (_, item) in table.iter_mut() {
+        match item {
+            Item::Table(table) => above(table),
+            Item::ArrayOfTables(tables) => tables.iter_mut().for_each(above),
+            _ => {}
+        }
+    }
+}
+
+/// Removes one server's table. The editor holds the comments above a header as part of that
+/// table, but they may be about anything, so they stay in their place.
+fn remove_server(document: &mut DocumentMut, name: &str) -> bool {
+    let removed = document
+        .get_mut(SERVERS)
+        .and_then(Item::as_table_like_mut)
+        .and_then(|servers| servers.remove(name));
+    let Some(removed) = removed else {
+        return false;
+    };
+    let above = removed.as_table().and_then(|table| {
+        let comments = table.decor().prefix()?.as_str()?;
+        comments
+            .contains('#')
+            .then(|| (table.position(), comments.to_owned()))
+    });
+    if let Some((position, comments)) = above {
+        match position.and_then(|at| next_position(document.as_table(), at)) {
+            Some(next) => put_above(document.as_table_mut(), next, &comments),
+            None => {
+                let trailing = document.trailing().as_str().unwrap_or_default();
+                let trailing = format!("{comments}{trailing}");
+                document.set_trailing(trailing);
+            }
+        }
+    }
+    true
+}
+
 /// The configuration with this server's table set. An existing table is emptied and filled, so
 /// it keeps its place and the comment above it, and no subtable can be left behind.
 pub fn with_server(current: &str, entry: &ServerEntry) -> Result<String> {
@@ -34,6 +100,18 @@ pub fn with_server(current: &str, entry: &ServerEntry) -> Result<String> {
     let ending = line_ending(text);
     let mut document = parse(text)?;
     let is_empty = document.as_table().is_empty();
+    // A client lists names as written, so another spelling would show as a second server.
+    let spellings: Vec<String> = document
+        .get(SERVERS)
+        .and_then(Item::as_table_like)
+        .into_iter()
+        .flat_map(|servers| servers.iter())
+        .map(|(name, _)| name.to_owned())
+        .filter(|name| name != entry.name && name.eq_ignore_ascii_case(entry.name))
+        .collect();
+    for spelling in spellings {
+        remove_server(&mut document, &spelling);
+    }
     let servers = document
         .as_table_mut()
         .entry(SERVERS)
@@ -44,15 +122,6 @@ pub fn with_server(current: &str, entry: &ServerEntry) -> Result<String> {
         })
         .as_table_like_mut()
         .ok_or_else(invalid_config)?;
-    // A client lists names as written, so another spelling would show as a second server.
-    let spellings: Vec<String> = servers
-        .iter()
-        .map(|(name, _)| name.to_owned())
-        .filter(|name| name != entry.name && name.eq_ignore_ascii_case(entry.name))
-        .collect();
-    for spelling in spellings {
-        servers.remove(&spelling);
-    }
     if let Some(table) = servers.get_mut(entry.name).and_then(Item::as_table_mut) {
         table.clear();
         fill(table, entry);
@@ -75,11 +144,8 @@ pub fn without_server(current: &str, name: &str) -> Result<Option<String>> {
     let (bom, text) = split_bom(current);
     let ending = line_ending(text);
     let mut document = parse(text)?;
-    let removed = document
-        .get_mut(SERVERS)
-        .and_then(Item::as_table_like_mut)
-        .and_then(|servers| servers.remove(name));
-    Ok(removed.map(|_| format!("{bom}{}", with_line_ending(&document.to_string(), ending))))
+    Ok(remove_server(&mut document, name)
+        .then(|| format!("{bom}{}", with_line_ending(&document.to_string(), ending))))
 }
 
 /// The command of this server's table. A table with `enabled = false` is not a connection, and a
@@ -153,6 +219,34 @@ mod tests {
         assert!(removed.contains("# their server"));
         assert_eq!(server_command(&removed, "Huda"), None);
         assert_eq!(without_server(COMMENTED, "Huda").unwrap(), None);
+    }
+
+    #[test]
+    fn comments_above_the_removed_table_stay_in_their_place() {
+        let huda = "[mcp_servers.Huda]\ncommand = \"x\"\n";
+        let old = "# [mcp_servers.old]\n# command = \"y\"\n";
+        let other = "# theirs\n[mcp_servers.other]\ncommand = \"o\"\n";
+        let list = "\n[[profiles]]\nname = \"p\"\n";
+        for (current, left) in [
+            (format!("{old}{huda}{other}"), format!("{old}{other}")),
+            (
+                format!("{other}\n{old}{huda}{list}"),
+                format!("{other}\n{old}{list}"),
+            ),
+            (
+                format!("{other}\n{old}{huda}# the end\n"),
+                format!("{other}\n{old}# the end\n"),
+            ),
+        ] {
+            assert_eq!(without_server(&current, "Huda").unwrap().unwrap(), left);
+        }
+        let respelled = with_server(
+            &format!("{old}[mcp_servers.HUDA]\ncommand = \"x\"\n{other}"),
+            &entry(&[]),
+        )
+        .unwrap();
+        assert!(respelled.starts_with(old), "{respelled}");
+        assert_eq!(server_command(&respelled, "HUDA"), None);
     }
 
     #[test]

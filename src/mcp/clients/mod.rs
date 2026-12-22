@@ -123,6 +123,9 @@ impl Server {
 /// `canonicalize` gives a verbatim prefix on Windows, which a client could not start.
 fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
     match text.strip_prefix(r"\\?\") {
         Some(rest) => PathBuf::from(rest),
         None => path,
@@ -161,6 +164,18 @@ fn without_server(format: Format, current: &str) -> Result<Option<String>> {
     }
 }
 
+/// One word of a command the user pastes into a shell.
+fn shell_word(word: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "_-./:=@,+".contains(c);
+    if !word.is_empty() && word.chars().all(is_plain) {
+        word.to_owned()
+    } else if cfg!(windows) {
+        format!("\"{word}\"")
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 /// What the user copies, in the form the client reads, even where Huda does not write it itself.
 /// A client without a known form gets the one most clients read.
 fn snippet_for(entry: &Entry, server: &Server) -> String {
@@ -174,8 +189,12 @@ fn snippet_for(entry: &Entry, server: &Server) -> String {
         Method::File(_, Format::Json(shape)) => json_config::snippet(shape, &server_entry),
         Method::File(_, Format::Toml) => toml_config::snippet(&server_entry),
         Method::Cli { program, .. } => format!(
-            "{program} mcp add --scope user --transport stdio {SERVER_NAME} -- \"{command}\" {}",
-            server_entry.args.join(" ")
+            "{program} mcp add --scope user --transport stdio {SERVER_NAME} -- {}",
+            std::iter::once(&command)
+                .chain(&server_entry.args)
+                .map(|word| shell_word(word))
+                .collect::<Vec<_>>()
+                .join(" ")
         ),
         Method::Manual | Method::Hosted => json_config::snippet(MCP_SERVERS, &server_entry),
     }
@@ -203,16 +222,8 @@ fn holds_entry(format: Format, path: &Path, server: &Server, client: ClientId) -
     Ok(entry_state(format, &written, server, client) == EntryState::Current)
 }
 
-/// Connects through a client's own command, which keeps its own file consistent. An entry
-/// already there goes first, because adding refuses a name in use.
-fn connect_cli(program: &Path, status: &Path, server: &Server, client: ClientId) -> Result<()> {
-    let format = Format::Json(MCP_SERVERS);
-    let current = safe_write::read_or_empty(status)?;
-    if status::server_command(format, &current).is_some() {
-        vendor_cli::run(program, &["mcp", "remove", SERVER_NAME, "-s", "user"])?;
-    }
-    let command = server.command();
-    let args = server.args(client);
+/// Adds an entry through a client's own command.
+fn add_with_cli(program: &Path, command: &str, args: &[String]) -> Result<()> {
     let mut arguments = vec![
         "mcp",
         "add",
@@ -222,15 +233,35 @@ fn connect_cli(program: &Path, status: &Path, server: &Server, client: ClientId)
         "stdio",
         SERVER_NAME,
         "--",
-        &command,
+        command,
     ];
     arguments.extend(args.iter().map(String::as_str));
-    vendor_cli::run(program, &arguments)?;
-    if holds_entry(format, status, server, client)? {
-        Ok(())
-    } else {
-        Err(vendor_cli::unavailable())
+    vendor_cli::run(program, &arguments)
+}
+
+/// Connects through a client's own command, which keeps its own file consistent. An entry
+/// already there goes first, because adding refuses a name in use. It comes back when the new
+/// one cannot be added.
+fn connect_cli(program: &Path, status: &Path, server: &Server, client: ClientId) -> Result<()> {
+    let format = Format::Json(MCP_SERVERS);
+    let current = safe_write::read_or_empty(status)?;
+    let replaces = json_config::has_server(&current, MCP_SERVERS, SERVER_NAME);
+    if replaces {
+        vendor_cli::run(program, &["mcp", "remove", SERVER_NAME, "-s", "user"])?;
     }
+    let added = add_with_cli(program, &server.command(), &server.args(client));
+    if added.is_ok() && holds_entry(format, status, server, client)? {
+        return Ok(());
+    }
+    let restored = !replaces
+        || status::server_command(format, &current).is_some_and(|command| {
+            add_with_cli(program, &command, &status::server_args(format, &current)).is_ok()
+        });
+    Err(if restored {
+        vendor_cli::unavailable()
+    } else {
+        vendor_cli::entry_lost()
+    })
 }
 
 /// A client that writes its file back from memory would undo a change, and a change that seems
