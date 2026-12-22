@@ -22,5 +22,5 @@ pub const APP_NAME: &str = "Huda";
 pub const APP_ID: &str = "com.devsolux.huda";
 /// What Huda is, in one sentence, from `Cargo.toml`: the About panel, `--help` and file details.
 pub const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
-/// The holder named in LICENSE.
-pub const COPYRIGHT: &str = "Copyright (c) 2026 DevSolux";
+/// The notice of LICENSE, word for word. It has no year on purpose.
+pub const COPYRIGHT: &str = "Copyright (c) DevSolux (www.devsolux.com)";

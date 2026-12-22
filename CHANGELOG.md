@@ -9,6 +9,14 @@
   and runtime standards skill reaches Claude Code through a relative symlink in `.claude/skills/`,
   while Codex reads it from `.agents/skills/`, so both use one copy. `AGENTS.md` no longer
   repeats that skill's rules, and gains the local-CI rule that only `CLAUDE.md` had.
+- The copyright notice is `Copyright (c) DevSolux (www.devsolux.com)`, without a year, in
+  `LICENSE`, both About panels, the macOS bundle and the Windows file details. The license is
+  still MIT.
+
+### Fixed
+
+- `NOTICE.md` names code-graph-mcp as the source of the optional code adapter's parser and
+  carries its MIT copyright notice and terms, which were missing. Every package ships the file.
 
 ## 1.4.0 — 2026-12-11
 

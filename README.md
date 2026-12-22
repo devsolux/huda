@@ -431,5 +431,6 @@ skipped checks as such.
 
 ## License
 
-Huda is released under the [MIT License](LICENSE). Third-party attributions, including the adapted
-Tree-sitter code, are listed in [NOTICE](NOTICE.md).
+Huda is released under the [MIT License](LICENSE), Copyright (c) DevSolux (www.devsolux.com).
+The optional code adapter contains MIT-licensed code from another project; [NOTICE](NOTICE.md)
+carries its copyright notice and the other attributions.

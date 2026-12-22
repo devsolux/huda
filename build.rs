@@ -10,7 +10,10 @@ fn main() {
         resource.set("ProductName", "Huda");
         resource.set("FileDescription", "Huda");
         resource.set("Comments", env!("CARGO_PKG_DESCRIPTION"));
-        resource.set("LegalCopyright", "Copyright (c) 2026 DevSolux");
+        resource.set(
+            "LegalCopyright",
+            "Copyright (c) DevSolux (www.devsolux.com)",
+        );
         resource.set("CompanyName", "DevSolux");
         resource.set("ProductVersion", env!("CARGO_PKG_VERSION"));
         resource.set("FileVersion", env!("CARGO_PKG_VERSION"));

@@ -390,12 +390,14 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertTrue((app / "Contents/MacOS/huda").is_file())
         self.assertTrue((app / "Contents/Resources/huda.icns").is_file())
         self.assertNotIn("LSUIElement", info)  # ordinary recoverable desktop, not hidden-only agent
-        self.assertEqual(info["NSHumanReadableCopyright"], "Copyright (c) 2026 DevSolux")
+        self.assertEqual(info["NSHumanReadableCopyright"], "Copyright (c) DevSolux (www.devsolux.com)")
 
     def test_every_copy_of_the_copyright_names_the_holder_in_license(self):
         line = package.copyright_line(ROOT)
         self.assertIn(f'COPYRIGHT: &str = "{line}"', (ROOT / "src/lib.rs").read_text(encoding="utf-8"))
-        self.assertIn(f'"LegalCopyright", "{line}"', (ROOT / "build.rs").read_text(encoding="utf-8"))
+        # rustfmt may wrap the call, so line breaks and indentation don't count.
+        build = " ".join((ROOT / "build.rs").read_text(encoding="utf-8").split())
+        self.assertIn(f'"LegalCopyright", "{line}"', build)
 
     def test_development_bundle_has_the_product_identity_and_replaces_only_itself(self):
         target = "aarch64-apple-darwin"

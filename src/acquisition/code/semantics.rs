@@ -1,4 +1,5 @@
-//! Syntax-only constants retained from the supplied MIT-licensed parser.
+//! Syntax-only constants retained from code-graph-mcp, Copyright (c) 2026 sdsrss, MIT License;
+//! NOTICE.md carries its notice and terms.
 //! These are extraction vocabulary, never relation authority or publication policy.
 
 pub const REL_CALLS: &str = "calls";
