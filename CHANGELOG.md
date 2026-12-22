@@ -23,6 +23,17 @@
 
 - `NOTICE.md` names code-graph-mcp as the source of the optional code adapter's parser and
   carries its MIT copyright notice and terms, which were missing. Every package ships the file.
+- Knowledge expansion:
+  - Provider facts become fresh again after their retention ends. A capture fetched again with
+    unchanged content was treated as a repeat of the first, so its relations stayed stale until
+    the item was edited or a policy changed.
+  - The 16 Wikidata properties read per item are ones Huda can map, in number order. They were
+    the first 16 of all properties as text, so an item with many identifiers gave no relation.
+  - Older Wikidata statements, whose IDs spell the item in lowercase, are mapped.
+  - A seed that already is a local entity no longer starts a Wikidata read. The import could not
+    meet its goal, and left the name ambiguous for later questions.
+  - A Wikipedia page rendered again without an edit is a new capture instead of a failed job.
+  - A provider timeout ends the job as `partial` with its report, as documented. Most failed it.
 
 ## 1.4.0 — 2026-12-11
 

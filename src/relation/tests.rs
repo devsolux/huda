@@ -850,6 +850,57 @@ fn auto_expansion_without_independent_consent_creates_no_job_and_no_egress() {
 }
 
 #[test]
+fn a_local_entity_starts_no_item_read() {
+    use crate::acquisition::{
+        expand,
+        providers::{OfflineRequest, ProviderPolicy, ProviderPolicyRequest},
+    };
+    let Fixture {
+        _directory,
+        mut store,
+        caller,
+        ..
+    } = Fixture::new();
+    let request = OfflineRequest {
+        offline: false,
+        expected_policy_epoch: store.epochs().unwrap().policy,
+    };
+    store.set_offline(&caller, request).unwrap();
+    let policy = ProviderPolicy {
+        provider_id: "wikidata".into(),
+        scope: "local".into(),
+        allowed_actors: ["owner".into()].into(),
+        languages: ["en".into()].into(),
+        approved_public_terms: ["Project A".into(), "Photosynthesis".into()].into(),
+        may_fetch: true,
+        auto_register_provider_types: false,
+        auto_admit_structured: false,
+        auto_admit_semantic: false,
+        semantic_types: Default::default(),
+        user_agent: format!("Huda/{} (test@example.invalid)", crate::VERSION),
+        ttl_seconds: 3600,
+    };
+    let request = ProviderPolicyRequest {
+        policy,
+        expected_policy_epoch: store.epochs().unwrap().policy,
+    };
+    store.set_provider_policy(&caller, request).unwrap();
+    let epoch = store.epochs().unwrap().policy;
+    let entities = store.visible_entities(&caller).unwrap();
+    let types = store.list_types(&caller).unwrap();
+    let app = crate::api::App::new(store, std::sync::Arc::new(UnavailableModel));
+    // Only lists the reads an expansion would make; nothing is fetched here.
+    for (question, reads) in [("What does Project A depend on?", 0), ("Photosynthesis", 1)] {
+        let request: AskRequest = serde_json::from_value(json!({ "question": question })).unwrap();
+        let goal = answer::understand(&request, &entities, &types, &UnavailableModel).unwrap();
+        let context = app.store().unwrap().query_goal(&caller, goal).unwrap();
+        assert!(!context.goal_coverage.goal_met, "{question}");
+        let eligible = expand::eligible(&app, &caller, &context, epoch).unwrap();
+        assert_eq!(eligible.len(), reads, "{question}");
+    }
+}
+
+#[test]
 fn provider_consent_stored_by_another_version_survives_an_upgrade() {
     use crate::acquisition::providers::{ProviderPolicy, ProviderPolicyRequest};
     let Fixture {
@@ -1369,6 +1420,28 @@ fn a_rejected_assertion_stays_rejected_when_its_source_refreshes() {
         )
         .unwrap();
     assert_eq!(status, "rejected");
+}
+#[test]
+fn unchanged_content_captured_again_is_fresh_again() {
+    let mut f = Fixture::new();
+    f.admit(true);
+    let mut batch = f.batch("1", 0, false, f.data());
+    batch.capture.expires_at = Some(now_ms() - 1);
+    let first = f.store.publish_source(&f.caller, batch).unwrap();
+    let request = RelationRequest {
+        relation_id: first.published[0].relation_id.clone(),
+        tx_as_of: None,
+    };
+    let stale = |f: &mut Fixture| {
+        let view = f.store.get_relation(&f.caller, request.clone()).unwrap();
+        view.assertions[0].stale
+    };
+    assert!(stale(&mut f));
+    let mut batch = f.batch("1", 1, false, f.data());
+    batch.capture.expires_at = Some(now_ms() + 60_000);
+    batch.request_key = "fetched-again".into();
+    f.store.publish_source(&f.caller, batch).unwrap();
+    assert!(!stale(&mut f));
 }
 #[test]
 fn extraction_context_holds_only_the_target_scope() {

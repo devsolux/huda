@@ -6,6 +6,42 @@ use crate::relation::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// The datatype of a statement whose rank, qualifiers and value kind Huda maps. Preferred and
+/// deprecated ranks, qualifiers and unknown or no value must stay attributed proposals until
+/// their semantics are qualified.
+fn plain_datatype(statement: &Value) -> Option<&str> {
+    let unqualified = statement
+        .get("qualifiers")
+        .is_none_or(|v| v.as_object().is_some_and(|q| q.is_empty()));
+    let snak = statement.get("mainsnak")?;
+    (statement.get("rank")?.as_str()? == "normal"
+        && unqualified
+        && snak.get("snaktype")?.as_str()? == "value")
+        .then(|| snak.get("datatype")?.as_str())?
+}
+
+/// The properties whose metadata is worth a read: those with a statement that can be mapped, in
+/// number order, so the general ones (P31, P279, P361) come before the rest.
+pub(crate) fn mappable_properties(item: &Value, limit: usize) -> Vec<String> {
+    let mut pids: Vec<&String> = item
+        .get("claims")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(pid, statements)| {
+            external_id(pid, b'P')
+                && statements.as_array().is_some_and(|statements| {
+                    statements.iter().any(|statement| {
+                        matches!(plain_datatype(statement), Some("wikibase-item" | "string"))
+                    })
+                })
+        })
+        .map(|(pid, _)| pid)
+        .collect();
+    pids.sort_by_key(|pid| (pid.len(), *pid));
+    pids.into_iter().take(limit).cloned().collect()
+}
+
 pub(crate) fn wikidata(
     capture: &Capture,
     language: &str,
@@ -31,7 +67,10 @@ pub(crate) fn wikidata(
                 "Wikidata claims schema is unsupported",
             )
         })?;
-    for (pid, statements) in claims.iter().take(128) {
+    // Properties with metadata go first, so the bound does not cut what can be mapped.
+    let mut claims: Vec<_> = claims.iter().collect();
+    claims.sort_by_key(|(pid, _)| !properties.iter().any(|p| p.pid == **pid));
+    for (pid, statements) in claims.into_iter().take(128) {
         let Some(statements) = statements.as_array() else {
             continue;
         };
@@ -44,24 +83,11 @@ pub(crate) fn wikidata(
             }
             let mapped = (|| -> Option<StructuredAssertion> {
                 let property = properties.iter().find(|p| p.pid == *pid)?;
-                if statement.get("rank").and_then(Value::as_str) != Some("normal") {
-                    return None;
-                }
-                // Qualifiers, preferred/deprecated rank, unknown/no value and unsupported types
-                // must remain attributed proposals until their semantics are qualified.
-                if statement
-                    .get("qualifiers")
-                    .is_some_and(|v| !v.as_object().is_some_and(|q| q.is_empty()))
-                {
+                if plain_datatype(statement)? != property.datatype {
                     return None;
                 }
                 let snak = statement.get("mainsnak")?;
-                if snak.get("snaktype")?.as_str()? != "value"
-                    || snak.get("property")?.as_str()? != pid
-                {
-                    return None;
-                }
-                if snak.get("datatype")?.as_str()? != property.datatype {
+                if snak.get("property")?.as_str()? != pid {
                     return None;
                 }
                 let raw = snak.get("datavalue")?.get("value")?;
@@ -90,7 +116,12 @@ pub(crate) fn wikidata(
                     _ => return None,
                 };
                 let guid = statement.get("id")?.as_str()?;
-                if !guid.starts_with(&format!("{qid}$")) || guid.len() > 256 {
+                // Older statements spell the item in lowercase: `q42$…`.
+                if !guid
+                    .split_once('$')
+                    .is_some_and(|(item, _)| item.eq_ignore_ascii_case(qid))
+                    || guid.len() > 256
+                {
                     return None;
                 }
                 Some(StructuredAssertion {
@@ -142,5 +173,92 @@ fn item_entity(qid: &str, name: &str) -> EntityInput {
         canonical_key: qid.into(),
         name: name.into(),
         aliases: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn statement(pid: &str, datatype: &str, value: Value, guid: &str) -> Value {
+        json!({
+            "id": guid, "rank": "normal",
+            "mainsnak": {
+                "snaktype": "value", "property": pid, "datatype": datatype,
+                "datavalue": {"value": value}
+            }
+        })
+    }
+
+    /// An item with many identifiers, which sort before `P31` as text.
+    fn item() -> Value {
+        let mut claims = serde_json::Map::new();
+        for number in 1000..1200 {
+            let pid = format!("P{number}");
+            let value = statement(&pid, "external-id", json!("x"), "Q60$1");
+            claims.insert(pid, json!([value]));
+        }
+        let city = json!({"entity-type": "item", "id": "Q515"});
+        claims.insert(
+            "P31".into(),
+            json!([statement("P31", "wikibase-item", city, "q60$5083E43C")]),
+        );
+        let mut qualified = statement("P17", "string", json!("x"), "Q60$2");
+        qualified["qualifiers"] = json!({"P580": []});
+        claims.insert("P17".into(), json!([qualified]));
+        json!({"id": "Q60", "labels": {"en": {"value": "New York City"}}, "claims": claims})
+    }
+
+    #[test]
+    fn only_properties_that_can_be_mapped_are_read() {
+        assert_eq!(mappable_properties(&item(), 16), ["P31"]);
+        let mut item = item();
+        for pid in ["P279", "P1", "P1999"] {
+            item["claims"][pid] = json!([statement(pid, "string", json!("x"), "Q60$3")]);
+        }
+        assert_eq!(
+            mappable_properties(&item, 4),
+            ["P1", "P31", "P279", "P1999"]
+        );
+        assert_eq!(mappable_properties(&item, 2), ["P1", "P31"]);
+        assert!(mappable_properties(&json!({}), 16).is_empty());
+    }
+
+    #[test]
+    fn a_lowercase_statement_id_past_the_property_bound_is_mapped() {
+        let capture = Capture::local("1".into(), item()).unwrap();
+        let property = PropertyMetadata {
+            pid: "P31".into(),
+            datatype: "wikibase-item".into(),
+            revision: 1,
+            label: "instance of".into(),
+            sha256: "0".repeat(64),
+        };
+        let (data, proposals) = wikidata(&capture, "en", &[property]).unwrap();
+        assert_eq!(data.assertions.len(), 1);
+        assert_eq!(data.assertions[0].anchor, "Q60/P31/q60$5083E43C");
+        assert_eq!(proposals.len(), 127);
+    }
+
+    #[test]
+    fn a_statement_id_of_another_item_is_refused() {
+        let mut item = item();
+        item["claims"]["P31"][0]["id"] = json!("Q6$1");
+        let capture = Capture::local("1".into(), item).unwrap();
+        let property = PropertyMetadata {
+            pid: "P31".into(),
+            datatype: "wikibase-item".into(),
+            revision: 1,
+            label: "instance of".into(),
+            sha256: "0".repeat(64),
+        };
+        assert!(
+            wikidata(&capture, "en", &[property])
+                .unwrap()
+                .0
+                .assertions
+                .is_empty()
+        );
     }
 }

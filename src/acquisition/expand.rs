@@ -198,7 +198,14 @@ pub(crate) fn eligible(
             continue;
         }
         for seed in &context.goal.seeds {
-            if needed.contains(&seed.seed_id) {
+            // An item is a new `wikidata` entity. Its relations cannot meet a need of a seed that
+            // already is another entity, and its label would make that seed ambiguous for good.
+            let is_other_entity = provider == "wikidata"
+                && context.entities.iter().any(|entity| {
+                    Some(&entity.entity_id) == seed.entity_id.as_ref()
+                        && entity.namespace != "wikidata"
+                });
+            if needed.contains(&seed.seed_id) && !is_other_entity {
                 // Canonical approved spelling is sent; no raw question or model-chosen URL.
                 if let Some(term) = policy
                     .approved_public_terms
@@ -343,18 +350,7 @@ pub(crate) fn run(
             used.insert(provider.clone());
             checkpoint()?;
             let (data, properties, raw_proposals, semantic) = if provider == "wikidata" {
-                let pids: Vec<String> = capture
-                    .payload
-                    .get("claims")
-                    .and_then(Value::as_object)
-                    .map(|m| {
-                        m.keys()
-                            .filter(|id| providers::wikimedia::external_id(id, b'P'))
-                            .take(16)
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let pids = structured::mappable_properties(&capture.payload, 16);
                 let properties = match app.wikimedia.properties(
                     &pids,
                     &policy,
@@ -406,17 +402,7 @@ pub(crate) fn run(
                     .optional()?
                     .unwrap_or(0)
             };
-            let request_key = relation::stable_id(
-                "capture",
-                &(
-                    &source_key,
-                    &capture.revision,
-                    &capture.sha256,
-                    "wikimedia-v1",
-                    epoch,
-                    &data,
-                ),
-            )?;
+            let request_key = request_key(&source_key, &capture, epoch, &data)?;
             let batch = SourceBatch {
                 source_key: source_key.clone(),
                 expected_generation: generation,
@@ -470,6 +456,28 @@ pub(crate) fn run(
         json!({"stop_reason":stop,"goal_coverage":context.goal_coverage,"remaining_needs":context.knowledge_needs,"added_relation_count":after.difference(&before).count(),"proposal_count":proposals,"requests":budget.requests,"response_bytes":budget.bytes,"used_providers":used,"source_keys":captures,"context_hash":context.context_hash}),
     )
 }
+/// Names one publication of one capture. A capture still in its cache repeats the key and is
+/// replayed. A capture fetched again has another `retrieved_at`: unchanged content must still be
+/// stored, or its new expiry is lost and the relations stay stale until the item is edited.
+fn request_key(
+    source_key: &str,
+    capture: &Capture,
+    epoch: u64,
+    data: &ExtractedData,
+) -> Result<String> {
+    relation::stable_id(
+        "capture",
+        &(
+            source_key,
+            &capture.revision,
+            &capture.sha256,
+            capture.retrieved_at,
+            "wikimedia-v1",
+            epoch,
+            data,
+        ),
+    )
+}
 /// Budget exhaustion or provider backoff ends an expansion but keeps the report of what it
 /// already committed; any other provider error still fails the job.
 fn soft_stop(error: &Error) -> Option<&'static str> {
@@ -483,6 +491,19 @@ fn soft_stop(error: &Error) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_capture_fetched_again_is_a_new_publication() {
+        let data = ExtractedData {
+            entities: vec![],
+            assertions: vec![],
+        };
+        let first = Capture::local("7".into(), json!({"id": "Q1"})).unwrap();
+        let mut again = first.clone();
+        let key = |capture: &Capture| request_key("src:1", capture, 3, &data).unwrap();
+        assert_eq!(key(&first), key(&again));
+        again.retrieved_at += 1;
+        assert_ne!(key(&first), key(&again));
+    }
     #[test]
     fn only_budget_and_backoff_end_an_expansion_softly() {
         let stop = |code: &str| soft_stop(&Error::new(code, "test"));

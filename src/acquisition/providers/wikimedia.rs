@@ -180,7 +180,8 @@ impl Wikimedia {
             .header(reqwest::header::USER_AGENT, &policy.user_agent)
             .header(reqwest::header::ACCEPT, "application/json")
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
-            .send()?;
+            .send()
+            .map_err(|error| unanswered(error.is_timeout()))?;
         if response.status().as_u16() == 429 || response.status().as_u16() == 503 {
             // An unparseable HTTP-date is conservatively a one-day stop, not a retry loop.
             let delay = response
@@ -241,7 +242,11 @@ impl Wikimedia {
                 checkpoint()?;
                 checked = Instant::now();
             }
-            let read = body.read(&mut chunk)?;
+            let read = body.read(&mut chunk).map_err(|error| {
+                unanswered(
+                    error.kind() == std::io::ErrorKind::TimedOut || Instant::now() >= deadline,
+                )
+            })?;
             if read == 0 {
                 break;
             }
@@ -442,6 +447,13 @@ impl Wikimedia {
             )
         };
         let sha256 = sha256_hex(&canonical_bytes(&value)?);
+        // A page is rendered again when a template it uses changes, without a new page revision.
+        // One revision cannot have two contents, so the rendering is part of a page's revision.
+        let revision = if policy.provider_id == "wikidata" {
+            revision
+        } else {
+            format!("{revision}:{}", &sha256[..16])
+        };
         Ok(Capture {
             source_uri: Some(uri),
             provider_id: Some(policy.provider_id.clone()),
@@ -526,6 +538,21 @@ impl Wikimedia {
         Ok(properties)
     }
 }
+/// A read that got no whole answer. A timeout ends an expansion with its report kept; any other
+/// failure fails the job.
+fn unanswered(timed_out: bool) -> Error {
+    if timed_out {
+        Error::new(
+            "DEADLINE_EXCEEDED",
+            "Provider did not answer before its deadline",
+        )
+    } else {
+        Error::new(
+            "NETWORK_ERROR",
+            "Provider request failed; existing assertions are retained",
+        )
+    }
+}
 pub fn external_id(id: &str, prefix: u8) -> bool {
     let bytes = id.as_bytes();
     (2..=32).contains(&bytes.len())
@@ -601,6 +628,23 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, "CANCELLED");
         assert_eq!(budget.requests, 0);
+    }
+    #[test]
+    fn a_silent_server_is_a_timeout_and_a_closed_port_is_not() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let code = |url: &str| {
+            let error = client.get(url).send().unwrap_err();
+            unanswered(error.is_timeout()).code
+        };
+        assert_eq!(code(&url), "DEADLINE_EXCEEDED");
+        drop(listener);
+        assert_eq!(code(&url), "NETWORK_ERROR");
     }
     #[test]
     fn a_term_starts_only_when_its_worst_case_fits() {
