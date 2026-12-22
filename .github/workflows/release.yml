@@ -306,7 +306,7 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           # The installer verifies this release against its pinned bootstrap cosign.
-          cosign-release: v3.1.6
+          cosign-release: v3.1.7
       - name: Verify checksums, then sign and verify every package and SHA256SUMS
         env:
           CERTIFICATE_IDENTITY: ${{ github.server_url }}/${{ github.workflow_ref }}

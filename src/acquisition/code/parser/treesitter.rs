@@ -46,17 +46,29 @@ pub fn parse_tree(source: &str, language: &str) -> Result<tree_sitter::Tree> {
         let timeout = std::time::Duration::from_millis(parse_timeout_ms());
         // The tree's byte ranges index the ORIGINAL source: blanking keeps every
         // offset, so callers slice node text from `source`, macro included.
-        let parsed = if matches!(language, "c" | "cpp") {
-            let classes = blank_class_decl_macros(source);
-            let annotated = match blank_thread_annotations(&classes) {
-                Cow::Owned(s) => Some(s),
-                Cow::Borrowed(_) => None,
-            };
-            annotated.map(Cow::Owned).unwrap_or(classes)
-        } else {
-            Cow::Borrowed(source)
+        let parsed = match language {
+            "c" | "cpp" => {
+                let classes = blank_class_decl_macros(source);
+                let annotated = match blank_thread_annotations(&classes) {
+                    Cow::Owned(s) => Some(s),
+                    Cow::Borrowed(_) => None,
+                };
+                annotated.map(Cow::Owned).unwrap_or(classes)
+            }
+            "csharp" => blank_conditional_directives(source),
+            _ => Cow::Borrowed(source),
         };
-        match parse_with_deadline(parser, &parsed, timeout) {
+        let mut tree = parse_with_deadline(parser, &parsed, timeout);
+        // Branches that only parse one at a time (two headers for one body) leave the
+        // grammar's own reading, the first branch alone.
+        if language == "csharp"
+            && matches!(parsed, Cow::Owned(_))
+            && tree.as_ref().is_some_and(|t| t.root_node().has_error())
+        {
+            parser.reset();
+            tree = parse_with_deadline(parser, source, timeout);
+        }
+        match tree {
             Some(tree) => Ok(tree),
             None => {
                 parser.reset();
@@ -64,6 +76,37 @@ pub fn parse_tree(source: &str, language: &str) -> Result<tree_sitter::Tree> {
             }
         }
     })
+}
+
+/// Blank (with spaces, same byte length) the `#if` / `#elif` / `#else` / `#endif` lines of C#
+/// source. The grammar reads only the first branch and hides the others in one `preproc_else`
+/// token, so their declarations would be missing without a trace.
+fn blank_conditional_directives(source: &str) -> Cow<'_, str> {
+    let is_conditional = |line: &str| {
+        line.trim_start()
+            .strip_prefix('#')
+            .map(str::trim_start)
+            .is_some_and(|directive| {
+                let end = directive
+                    .find(|c: char| !c.is_ascii_alphabetic())
+                    .unwrap_or(directive.len());
+                matches!(&directive[..end], "if" | "elif" | "else" | "endif")
+            })
+    };
+    if !source.lines().any(is_conditional) {
+        return Cow::Borrowed(source);
+    }
+    let mut out = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        if is_conditional(line) {
+            let text = line.trim_end_matches(['\r', '\n']);
+            out.extend(std::iter::repeat_n(' ', text.len()));
+            out.push_str(&line[text.len()..]);
+        } else {
+            out.push_str(line);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Name suffixes of the Clang thread-safety annotation macros (`GUARDED_BY`,
@@ -1145,8 +1188,8 @@ fn extract_nodes(
             }
         }
 
-        // C# struct
-        "struct_declaration" => {
+        // C# struct and union (a union is a struct of its cases)
+        "struct_declaration" | "union_declaration" => {
             if let Some(name) = get_child_by_field(&node, "name", source) {
                 results.push(make_simple_node(
                     "struct",
@@ -3210,6 +3253,67 @@ describe('Widget', () => {
                 "must not touch {src:?}"
             );
         }
+    }
+
+    #[test]
+    fn csharp_conditional_branches_are_all_read() {
+        let source = "class C {\n#if DEBUG\n    void A() { X(); }\n  # elif TRACE // é\n    void B() { Y(); }\r\n#else\r\n    void D() { Z(); }\n#endif\n    #region r\n    void E() { }\n    #endregion\n}\n";
+        let blanked = blank_conditional_directives(source);
+        assert_eq!(blanked.len(), source.len());
+        assert!(!blanked.contains("DEBUG") && !blanked.contains("else"));
+        assert!(blanked.contains("#region r") && blanked.contains("#endregion"));
+        let nodes = parse_code(source, "csharp").unwrap();
+        let names: Vec<_> = nodes
+            .iter()
+            .map(|n| (n.name.as_str(), n.start_line))
+            .collect();
+        assert_eq!(names, [("C", 1), ("A", 3), ("B", 5), ("D", 7), ("E", 10)]);
+        for source in [
+            "class C { }",
+            "class C {\n#pragma warning disable\n#iffy\n}",
+        ] {
+            assert!(matches!(
+                blank_conditional_directives(source),
+                Cow::Borrowed(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn csharp_branches_that_share_a_body_keep_the_first() {
+        let source = "#if NET\nclass A : B {\n#else\nclass A {\n#endif\n    void M() { }\n}\n";
+        let tree = parse_tree(source, "csharp").unwrap();
+        assert!(!tree.root_node().has_error());
+        let nodes = parse_code(source, "csharp").unwrap();
+        let names: Vec<_> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["A", "M"]);
+    }
+
+    #[test]
+    fn csharp_unions_and_doc_comments_are_read() {
+        let source = "/// <summary>One of two.</summary>\n/// <remarks>Doc.</remarks>\npublic union Pet(Cat, Dog) : IPet {\n    /// Speaks.\n    void Speak() { }\n}\n";
+        let nodes = parse_code(source, "csharp").unwrap();
+        let read: Vec<_> = nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.node_type.as_str(),
+                    n.name.as_str(),
+                    n.doc_comment.as_deref().map(str::trim_end),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    "struct",
+                    "Pet",
+                    Some("/// <summary>One of two.</summary>\n/// <remarks>Doc.</remarks>")
+                ),
+                ("method", "Speak", Some("/// Speaks.")),
+            ]
+        );
     }
 
     #[test]

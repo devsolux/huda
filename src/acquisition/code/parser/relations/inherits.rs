@@ -66,6 +66,7 @@ pub(super) const HERITAGE_DECL_KINDS: &[&str] = &[
     "record_declaration",
     // C#.
     "struct_declaration",
+    "union_declaration",
     // Kotlin: `object Registry : BaseRegistry`.
     "object_declaration",
     // Swift: `protocol Cache: Store`.

@@ -20,8 +20,8 @@ there. RUSTSEC-2026-0592, published later against `url`, is fixed by the
 [2026-12-04 security update](#2026-12-04-security-update), which lists the four warnings that
 remain. The same day the lock was resolved from scratch for the
 [2026-12-04 upgrade](#2026-12-04-upgrade); three of those warnings remain, and the same three
-after the [2026-12-11 update](#2026-12-11-update). This is a tool finding, not a security
-certification.
+after the [2026-12-11 update](#2026-12-11-update) and the
+[2026-12-22 update](#2026-12-22-update). This is a tool finding, not a security certification.
 
 ## Required desktop and shared stack
 
@@ -30,7 +30,7 @@ certification.
 | Rust | 1.100.1, edition 2024 | https://doc.rust-lang.org/std/ |
 | auto-launch | 0.6.1 | https://docs.rs/auto-launch/latest/auto_launch/ |
 | tray-icon | 0.28.0 | https://docs.rs/tray-icon/latest/tray_icon/ |
-| eframe/egui | 0.38.0, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.0/eframe/trait.App.html |
+| eframe/egui | 0.38.1, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.1/eframe/trait.App.html |
 | reqwest | 0.13.5 | https://docs.rs/reqwest/latest/reqwest/ |
 | keyring | 4.2.0, `v1` facade | https://docs.rs/keyring/latest/keyring/v1/ |
 | rusqlite | 0.44.0, bundling SQLite 3.55.0 | https://docs.rs/rusqlite/latest/rusqlite/ |
@@ -38,10 +38,10 @@ certification.
 | blake3 / sha2 | 1.8.9 / 0.11.3 | https://docs.rs/blake3/latest/blake3/ · https://docs.rs/sha2/latest/sha2/ |
 | getrandom / clap | 0.4.4 / 4.6.10 | https://docs.rs/getrandom/latest/getrandom/ · https://docs.rs/clap/latest/clap/ |
 | schemars / httparse | 1.2.3 / 1.10.1 | https://docs.rs/schemars/latest/schemars/ · https://docs.rs/httparse/latest/httparse/ |
-| jsonc-parser / toml_edit | 0.34.2 / 0.25.21 | https://docs.rs/jsonc-parser/latest/jsonc_parser/ · https://docs.rs/toml_edit/latest/toml_edit/ |
+| jsonc-parser / toml_edit | 0.34.2 / 0.25.22 | https://docs.rs/jsonc-parser/latest/jsonc_parser/ · https://docs.rs/toml_edit/latest/toml_edit/ |
 | Windows bindings / resources | windows-sys 0.101.0 / winresource 0.1.34 | https://docs.rs/windows-sys/latest/windows_sys/ · https://docs.rs/winresource/latest/winresource/ |
 | Test fixtures | tempfile 3.27.0 | https://docs.rs/tempfile/latest/tempfile/ |
-| Optional `code-adapter` parser | tree-sitter 0.27.2 (grammars below) | https://github.com/tree-sitter/tree-sitter/releases/tag/v0.27.2 |
+| Optional `code-adapter` parser | tree-sitter 0.27.3 (grammars below) | https://github.com/tree-sitter/tree-sitter/releases/tag/v0.27.3 |
 | CI Python | 3.15.3 | https://www.python.org/ |
 | Windows installer compiler | Inno Setup 7.1.1 | https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1 |
 
@@ -56,7 +56,7 @@ unreviewed future breaking changes. The optional `code-adapter` grammars are **n
 the shipped desktop feature set**; they use compatible ranges at their current release lines:
 javascript, go, python and css 0.25.0, c 0.24.2, php 0.25.2, bash 0.25.1, swift 0.7.4,
 markdown 0.5.4, dart-orchard 0.7.1, typescript 0.23.2, rust 0.24.2, java 0.23.5, cpp 0.23.4,
-html 0.23.2, c-sharp 0.24.0, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
+html 0.23.2, c-sharp 0.25.0, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
 `anyhow` retain compatible ranges which the real lock must resolve. The package/MCP/OpenAPI/schema version contracts are
 not dependency-update knobs; product version is 1.4.0, MCP 2026-07-28 and OpenAPI 3.1.2.
 
@@ -70,9 +70,9 @@ not dependency-update knobs; product version is 1.4.0, MCP 2026-07-28 and OpenAP
 | actions/download-artifact | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 | sigstore/cosign-installer | v4.1.4 | `881c63bd87e38389154debd8331404ce7ca8a3ab` |
 
-The installer is told to install cosign **v3.1.6** (`cosign-release`), one patch newer than its
+The installer is told to install cosign **v3.1.7** (`cosign-release`), two patches newer than its
 default v3.1.5; it verifies the requested release with its pinned v3.1.5 bootstrap binary, against
-the keyless and the KMS Sigstore bundles v3.1.6 publishes. Naming it keeps the choice in this
+the keyless and the KMS Sigstore bundles v3.1.7 publishes. Naming it keeps the choice in this
 repository.
 
 Primary references:
@@ -81,7 +81,7 @@ Primary references:
 - https://github.com/actions/upload-artifact/releases/tag/v7.0.2
 - https://github.com/actions/download-artifact/releases/tag/v8.0.2
 - https://github.com/sigstore/cosign-installer/releases/tag/v4.1.4
-- https://github.com/sigstore/cosign/releases/tag/v3.1.6
+- https://github.com/sigstore/cosign/releases/tag/v3.1.7
 - https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 
 On 2026-10-16 each pin above was checked against its repository's latest GitHub release and the
@@ -674,3 +674,58 @@ Among them are hyper 1.13.1, hyper-util 0.1.22, cc 1.14.0, muda 0.22.2, the acce
   zvariant_derive), and actionlint and zizmor found nothing.
 - Windows, Linux and Intel macOS were not built here; the release workflow's `checks` job is
   their first build with this lock.
+
+## 2026-12-22 update
+
+A routine update: `cargo update` on the committed lock (570 → 565 entries, `cargo metadata
+--locked` clean). Every direct dependency was checked against crates.io, and the toolchain,
+actions and tools against their latest releases.
+
+**Direct pins.**
+- **eframe/egui** 0.38.0 → 0.38.1: fixes for wgpu screenshots, the tint of bitmap fonts and
+  `round_to_decimals`, and faster text with mixed font sizes.
+- **toml_edit** 0.25.21 → 0.25.22: a table header without a key no longer panics. Huda parses a
+  client's `config.toml` with it.
+- **tree-sitter** 0.27.2 → 0.27.3: node reuse in incremental parses. Its release notes are empty;
+  this is from its commit list. Huda parses each source once.
+- **tree-sitter-c-sharp** 0.24.0 → 0.25.0, the only breaking move, for the optional
+  `code-adapter`:
+  - Only the first branch of an `#if` is parsed; the rest, up to `#endif`, is one `preproc_else`
+    token. Every declaration in an `#elif` or `#else` branch would have been missing without a
+    trace. `parse_tree` therefore blanks the `#if`, `#elif`, `#else` and `#endif` lines, with the
+    same byte length, so all branches are read as before. Source that only parses one branch at a
+    time (two headers for one body) falls back to the first branch; it was refused before.
+  - `///` is now a `documentation_comment`, which the comment lookup already accepts. It includes
+    its newline, as in the Rust grammar.
+  - C# 15 unions are a `union_declaration`. They are published as a struct with their members;
+    before, a union was misread as a function.
+  - Nodes, relations and published definitions of a sample with these constructs were compared
+    between both versions: apart from the union and the newline they are the same.
+- Every other direct dependency was already at its latest release; `libc` stays `0.2` while its
+  1.0 is an alpha.
+
+**Other locked packages.** Among them:
+- rustls 0.23.49 offers the X25519MLKEM768 and SECP384R1 key shares in TLS 1.3, and
+  aws-lc-rs 1.20.0 fixes undefined behaviour in its key schedule and wipes keys.
+- tokio 1.55.0, hyper-rustls 0.27.11, cc 1.15.0, muda 0.22.3, ksni 0.3.9, libc 0.2.192 and
+  pxfm 0.2.2.
+- android-properties, combine, fs_extra, same-file, walkdir and winapi-util are gone, and
+  windows-link 0.100.0 is new.
+
+**Toolchain, CI and tools.**
+- cosign v3.1.6 → v3.1.7 in the release workflow. Its keyless and KMS bundles have the same
+  structure as those of v3.1.6. The installer's own verification runs only on GitHub.
+- Rust 1.100.1, Python 3.15.3, checkout v7.0.1, setup-python v7.1.0, upload-artifact v7.0.2,
+  download-artifact v8.0.2, cosign-installer v4.1.4 and Inno Setup 7.1.1 are still the latest
+  releases; so are the local actionlint 1.7.12, zizmor 1.33.1, gitleaks 8.30.1 and trivy 0.77.0.
+
+**Verification** on native `aarch64-apple-darwin`, with rustup's Rust 1.100.1 first on `PATH`:
+- `make ci` passed on this lock together with the fixes committed after it: formatting, strict
+  Clippy, the source checks, and 172 default, 171 headless and 527 all-feature library tests plus
+  the desktop and the integration tests. `desktop-file-validate` was not installed and did not run.
+- `make security` passed: gitleaks found no leak, trivy and `cargo audit` found no vulnerability,
+  with the same three unmaintained-crate warnings, and actionlint and zizmor found nothing.
+- The library and the helper also pass strict Clippy for `x86_64-unknown-linux-gnu` and
+  `x86_64-pc-windows-msvc`. C dependencies were not compiled for them, and nothing was linked or
+  run. The desktop was not checked for them. The release workflow's `checks` job is the first build
+  on Windows, Linux and Intel macOS with this lock.

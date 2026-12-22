@@ -12,6 +12,12 @@
 - The copyright notice is `Copyright (c) DevSolux (www.devsolux.com)`, without a year, in
   `LICENSE`, both About panels, the macOS bundle and the Windows file details. The license is
   still MIT.
+- Dependencies are at their current releases: egui 0.38.1, toml_edit 0.25.22, tree-sitter 0.27.3,
+  the C# grammar 0.25.0 and the compatible updates under them, among them rustls 0.23.49 and
+  aws-lc-rs 1.20.0. The release workflow installs cosign v3.1.7. See
+  `docs/dependency-versions.md`, 2026-12-22 update.
+- The optional code adapter publishes a C# union as a struct with its members, and reads C# whose
+  `#if` branches share one body, which it refused before.
 
 ### Fixed
 
