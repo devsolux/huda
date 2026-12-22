@@ -39,6 +39,9 @@
   type spelled `@1` and `@01` at one anchor is refused as a duplicate, not a storage error.
 - Without a model, a question names every entity in it: "Does Django depend on Go?" lost "Go",
   because "Django" contains it, and could report the goal as met.
+- `huda mcp stdio` answers a blank, non-UTF-8 or oversized line, a batch and a bare value with an
+  error and goes on. The first three ended the server and every request in flight, and the last
+  two got no answer.
 
 ## 1.4.0 — 2026-12-11
 

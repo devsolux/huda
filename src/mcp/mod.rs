@@ -6,6 +6,7 @@ use crate::error::{Error, Result};
 use crate::runtime::{framing, ipc::Client};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::io::BufRead;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -152,6 +153,40 @@ fn handle(request: Value, client: &Client, cancelled: Arc<AtomicBool>) -> Value 
     json!({"jsonrpc":"2.0","id":id,"result":result})
 }
 
+/// The next message, or the answer to a line that holds none. One bad line ends neither the
+/// connection nor the other requests in flight; only a failed read does.
+fn next_message(input: &mut impl BufRead) -> Result<Option<std::result::Result<Value, Value>>> {
+    let frame = match framing::read_frame(input, crate::MAX_MESSAGE_BYTES) {
+        Ok(None) => return Ok(None),
+        Ok(Some(frame)) => frame,
+        Err(error) if error.code == "LIMIT_EXCEEDED" => {
+            framing::skip_frame(input)?;
+            let message = "Message exceeds the Huda byte bound";
+            return Ok(Some(Err(rpc_error(Value::Null, -32600, message, None))));
+        }
+        Err(error) if error.code == "INVALID_INPUT" => {
+            return Ok(Some(Err(rpc_error(
+                Value::Null,
+                -32700,
+                "Parse error",
+                None,
+            ))));
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Some(match serde_json::from_slice::<Value>(&frame) {
+        Ok(message) if message.is_object() => Ok(message),
+        // A batch, or a bare value. Neither is a notification, so it gets an answer.
+        Ok(_) => Err(rpc_error(
+            Value::Null,
+            -32600,
+            "A message must be one JSON object",
+            None,
+        )),
+        Err(_) => Err(rpc_error(Value::Null, -32700, "Parse error", None)),
+    }))
+}
+
 /// Serves one client. `observer` notes what was seen of a client that named itself; it never
 /// decides what is served, and no request content reaches it.
 pub fn stdio(client: Client, observer: Option<clients::Observer>) -> Result<()> {
@@ -162,14 +197,11 @@ pub fn stdio(client: Client, observer: Option<clients::Observer>) -> Result<()> 
         Arc::new(Mutex::new(BTreeMap::new()));
     let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
     let outcome = (|| -> Result<()> {
-        while let Some(frame) = framing::read_frame(&mut input, crate::MAX_MESSAGE_BYTES)? {
-            let request: Value = match serde_json::from_slice(&frame) {
-                Ok(value) => value,
-                Err(_) => {
-                    write(
-                        &output,
-                        &rpc_error(Value::Null, -32700, "Parse error", None),
-                    )?;
+        while let Some(message) = next_message(&mut input)? {
+            let request = match message {
+                Ok(request) => request,
+                Err(answer) => {
+                    write(&output, &answer)?;
                     continue;
                 }
             };
@@ -286,6 +318,22 @@ fn write(output: &Arc<Mutex<std::io::Stdout>>, value: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_bad_line_is_answered_and_the_next_message_is_read() {
+        let mut input = Vec::new();
+        input.extend_from_slice(b"\n\xff\n{broken\n[{\"id\":1}]\n7\n");
+        input.extend(std::iter::repeat_n(b'x', crate::MAX_MESSAGE_BYTES + 24));
+        input.extend_from_slice(b"\n{\"id\":2}\n");
+        let mut input = std::io::BufReader::new(std::io::Cursor::new(input));
+        for code in [-32700, -32700, -32700, -32600, -32600, -32600] {
+            let answer = next_message(&mut input).unwrap().unwrap().unwrap_err();
+            assert_eq!(answer["error"]["code"], code);
+            assert!(answer["id"].is_null());
+        }
+        let message = next_message(&mut input).unwrap().unwrap().unwrap();
+        assert_eq!(message["id"], 2);
+        assert!(next_message(&mut input).unwrap().is_none());
+    }
     #[test]
     fn stateless_metadata_is_required() {
         assert!(
