@@ -18,9 +18,17 @@
   `docs/dependency-versions.md`, 2026-12-22 update.
 - The optional code adapter publishes a C# union as a struct with its members, and reads C# whose
   `#if` branches share one body, which it refused before.
+- `list_proposals` shows a refresh of a reviewed assertion only while a review can decide it, to
+  the owner of the assertion, before other proposals and with the assertion's version and status.
 
 ### Fixed
 
+- Manual review: an approved fact no longer stays stale for good after its source's next import.
+  `review_assertion` takes the `proposal_id` of the listed refresh, and approving it moves the
+  fact to the new revision; a rejected statement can be approved the same way. A refresh stored
+  by an earlier version does not name its revision and is not listed: import the source again.
+- A question that names a time ("in 2019") without `valid_at` is still answered without it, but
+  `unknowns` says so, and the status is no longer `answered`. The time was dropped silently.
 - `NOTICE.md` names code-graph-mcp as the source of the optional code adapter's parser and
   carries its MIT copyright notice and terms, which were missing. Every package ships the file.
 - Knowledge expansion:

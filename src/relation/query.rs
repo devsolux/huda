@@ -598,7 +598,17 @@ impl Store {
             assertions,
         })
     }
-    pub fn query_goal(&mut self, caller: &Caller, mut goal: GoalSpec) -> Result<RelationContext> {
+    pub fn query_goal(&mut self, caller: &Caller, goal: GoalSpec) -> Result<RelationContext> {
+        self.query_understood(caller, goal, Vec::new())
+    }
+    /// Answers a goal read from a question. `unknowns` is what the question holds and the goal
+    /// does not; it is disclosed with what the query itself could not determine.
+    pub fn query_understood(
+        &mut self,
+        caller: &Caller,
+        mut goal: GoalSpec,
+        mut unknowns: Vec<String>,
+    ) -> Result<RelationContext> {
         goal.validate()?;
         let snapshot = self.snapshot(caller, None, false)?;
         let types = self.list_types(caller)?;
@@ -653,7 +663,6 @@ impl Store {
                 })
             })
             .collect();
-        let mut unknowns = Vec::new();
         let eligible: BTreeSet<_> = filtered
             .iter()
             .filter(|r| {

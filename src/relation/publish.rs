@@ -7,6 +7,61 @@ use crate::storage::{Store, audit, recheck, tick};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeSet;
 
+/// The reason of a proposal that holds a newer reading of an active or rejected assertion.
+const REFRESH: &str = "refresh_requires_review";
+/// What a review needs from such a proposal. The assertion ID pins its relation and anchor.
+#[derive(serde::Deserialize)]
+struct Refresh {
+    origin: Origin,
+    evidence: Vec<Evidence>,
+    epistemic_kind: EpistemicKind,
+}
+struct PendingRefresh {
+    proposal_id: String,
+    payload: String,
+    assertion_id: String,
+    assertion_version: u64,
+    assertion_status: String,
+}
+/// The refreshes of the caller's assertions that a review can still decide, at most 101: read by
+/// the newest import of their extraction scope, for a head that an earlier import wrote.
+/// Withdrawing a source closes all before it; a withdrawal takes a generation, and only an import
+/// also writes a revision for its own. `ids` bounds the proposals, both ends included.
+fn pending_refreshes(
+    conn: &Connection,
+    caller: &Caller,
+    ids: (&str, &str),
+) -> Result<Vec<PendingRefresh>> {
+    let mut statement = conn.prepare(
+        "SELECT p.proposal_id,p.payload_json,a.assertion_id,a.current_version,a.current_status
+         FROM relation_proposals p
+         JOIN relation_assertions a ON a.assertion_id=json_extract(p.payload_json,'$.assertion_id')
+         JOIN assertion_versions v ON v.assertion_id=a.assertion_id AND v.version=a.current_version
+         JOIN source_extraction_scopes e ON e.source_key=a.source_key AND e.scope_key=a.extraction_scope_key
+         JOIN sources s ON s.source_key=a.source_key
+         WHERE p.reason='refresh_requires_review' AND p.proposal_id BETWEEN ?1 AND ?2
+         AND a.actor=?3 AND a.scope IN(SELECT value FROM json_each(?4))
+         AND a.current_status IN ('active','rejected')
+         AND json_extract(p.payload_json,'$.origin.source_generation')=e.generation
+         AND json_extract(v.origin_json,'$.source_generation')<e.generation
+         AND s.generation-e.generation=(SELECT count(*) FROM source_revisions r WHERE r.source_key=s.source_key AND r.generation>e.generation)
+         ORDER BY p.proposal_id LIMIT 101",
+    )?;
+    let scopes = serde_json::to_string(&caller.read_scopes)?;
+    let rows = statement
+        .query_map(params![ids.0, ids.1, caller.actor, scopes], |r| {
+            Ok(PendingRefresh {
+                proposal_id: r.get(0)?,
+                payload: r.get(1)?,
+                assertion_id: r.get(2)?,
+                assertion_version: r.get(3)?,
+                assertion_status: r.get(4)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 impl Store {
     pub fn upsert_entity(&mut self, caller: &Caller, request: EntityRequest) -> Result<String> {
         require(
@@ -381,32 +436,6 @@ impl Store {
                 "VERSION_CONFLICT",
                 "An assertion anchor cannot silently move to another reconciliation scope",
             )?;
-            // Turning off auto-admission does not revoke a previously accepted assertion.
-            // Keep that assertion (freshness is independently evaluated), and retain the
-            // unapproved refresh as a proposal rather than downgrading the active head. A
-            // reviewer's rejection is durable the same way: a refresh goes back to review.
-            let current: Option<String> = tx
-                .query_row(
-                    "SELECT current_status FROM relation_assertions WHERE assertion_id=?1",
-                    [&assertion_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let current = current.as_deref();
-            if current == Some("rejected") || (!active && current == Some("active")) {
-                result.proposal_ids.push(insert_proposal(
-                    &tx,
-                    caller,
-                    &policy.scope,
-                    Some(&batch.source_key),
-                    "refresh_requires_review",
-                    &serde_json::to_value(assertion)?,
-                    t,
-                )?);
-                retained.insert(assertion_id);
-                continue;
-            }
-            insert_relation(&tx, &relation_id, &relation, t)?;
             let origin = Origin {
                 kind: batch.origin_kind.clone(),
                 actor: caller.actor.clone(),
@@ -423,6 +452,43 @@ impl Store {
                 } else {
                     assertion.epistemic_kind.clone()
                 };
+            // Turning off auto-admission does not revoke a previously accepted assertion.
+            // Keep that assertion (freshness is independently evaluated), and retain the
+            // unapproved refresh as a proposal rather than downgrading the active head. A
+            // reviewer's rejection is durable the same way: a refresh goes back to review.
+            let current: Option<(String, Option<String>, String, String)> = tx
+                .query_row(
+                    "SELECT v.status,json_extract(v.origin_json,'$.source_revision'),v.epistemic_kind,v.evidence_json FROM relation_assertions a JOIN assertion_versions v ON v.assertion_id=a.assertion_id AND v.version=a.current_version WHERE a.assertion_id=?1",
+                    [&assertion_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            if let Some((status, revision, kind, evidence)) = current
+                && (status == "rejected" || (!active && status == "active"))
+            {
+                // The same reading of the same revision was reviewed already.
+                if revision.as_ref() != Some(&batch.capture.revision)
+                    || kind != enum_string(&epistemic)?
+                    || evidence != serde_json::to_string(&assertion.evidence)?
+                {
+                    let mut payload = serde_json::to_value(assertion)?;
+                    payload["epistemic_kind"] = serde_json::to_value(&epistemic)?;
+                    payload["assertion_id"] = assertion_id.as_str().into();
+                    payload["origin"] = serde_json::to_value(&origin)?;
+                    result.proposal_ids.push(insert_proposal(
+                        &tx,
+                        caller,
+                        &policy.scope,
+                        Some(&batch.source_key),
+                        REFRESH,
+                        &payload,
+                        t,
+                    )?);
+                }
+                retained.insert(assertion_id);
+                continue;
+            }
+            insert_relation(&tx, &relation_id, &relation, t)?;
             let (version, changed) = append_assertion(
                 &tx,
                 caller,
@@ -833,9 +899,48 @@ pub struct ReviewAssertionRequest {
     pub expected_version: u64,
     pub expected_policy_epoch: u64,
     pub approve: bool,
+    /// Decides this listed refresh of an active or rejected assertion instead of a proposed one.
+    #[serde(default)]
+    pub proposal_id: Option<String>,
 }
 impl Store {
+    /// Proposals of the caller. A refresh is listed to the owner of its assertion, who alone can
+    /// review it, first and only while a review can still decide it.
+    pub fn proposals(&self, caller: &Caller) -> Result<serde_json::Value> {
+        caller.require("read")?;
+        let payload = |json: &str| serde_json::from_str::<serde_json::Value>(json);
+        let mut values = Vec::new();
+        for refresh in pending_refreshes(&self.conn, caller, ("", "\u{10ffff}"))? {
+            values.push(serde_json::json!({
+                "proposal_id": refresh.proposal_id,
+                "reason": REFRESH,
+                "payload": payload(&refresh.payload)?,
+                "assertion_version": refresh.assertion_version,
+                "assertion_status": refresh.assertion_status,
+            }));
+        }
+        let mut statement=self.conn.prepare("SELECT proposal_id,reason,payload_json FROM relation_proposals WHERE scope IN(SELECT value FROM json_each(?1)) AND actor=?2 AND reason<>?3 ORDER BY proposal_id LIMIT 101")?;
+        let scopes = serde_json::to_string(&caller.read_scopes)?;
+        let rows = statement
+            .query_map(params![scopes, caller.actor, REFRESH], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (id, reason, json) in rows {
+            values.push(
+                serde_json::json!({"proposal_id":id,"reason":reason,"payload":payload(&json)?}),
+            );
+        }
+        let truncated = values.len() > 100;
+        values.truncate(100);
+        Ok(serde_json::json!({"proposals":values,"truncated":truncated}))
+    }
     /// An explicit human review changes a proposal's disposition, not its source provenance.
+    /// Deciding a refresh moves the assertion to the revision that the refresh was read from.
     pub fn review_assertion(
         &mut self,
         caller: &Caller,
@@ -851,12 +956,35 @@ impl Store {
             "PERMISSION_DENIED",
             "Review is restricted to the caller's admitted assertions",
         )?;
+        // The reviewer names the refresh they read: a later import may have replaced it.
+        let refresh = match &request.proposal_id {
+            None => None,
+            Some(id) => pending_refreshes(&tx, caller, (id, id))?
+                .pop()
+                .filter(|refresh| refresh.assertion_id == request.assertion_id),
+        };
+        let reviewable = if request.proposal_id.is_some() {
+            refresh.is_some()
+        } else {
+            status == "proposed"
+        };
         require(
-            status == "proposed" && version == request.expected_version,
+            reviewable && version == request.expected_version,
             "VERSION_CONFLICT",
-            "Assertion is not the expected proposal version",
+            "Assertion is not the expected proposal version, or the refresh is no longer pending",
         )?;
-        let origin: Origin = serde_json::from_str(&origin)?;
+        let Refresh {
+            origin,
+            evidence,
+            epistemic_kind,
+        } = match refresh {
+            Some(refresh) => serde_json::from_str(&refresh.payload)?,
+            None => Refresh {
+                origin: serde_json::from_str(&origin)?,
+                evidence: serde_json::from_str(&evidence)?,
+                epistemic_kind: serde_json::from_value(serde_json::Value::String(epistemic))?,
+            },
+        };
         if let Some(source) = &origin.source_key {
             let (policy, _) = source_policy(&tx, source)?;
             let type_key: String = tx.query_row(
@@ -887,9 +1015,9 @@ impl Store {
                 scope: &scope,
                 anchor: &anchor,
                 status: publication_status.clone(),
-                epistemic: serde_json::from_value(serde_json::Value::String(epistemic))?,
+                epistemic: epistemic_kind,
                 origin,
-                evidence: serde_json::from_str(&evidence)?,
+                evidence,
                 tick: t,
             },
         )?;

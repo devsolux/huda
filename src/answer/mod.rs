@@ -67,13 +67,20 @@ struct ModelAnswer {
     used_markers: Vec<String>,
 }
 
+/// A question as a goal, and what it holds that the goal does not apply.
+#[derive(Debug)]
+pub struct Understood {
+    pub goal: GoalSpec,
+    pub unknowns: Vec<String>,
+}
+
 /// Semantic interpretation belongs here once. The controller receives its typed result unchanged.
 pub fn understand(
     request: &AskRequest,
     entities: &[EntityView],
     types: &[relation::RelationType],
     model: &dyn LocalLlm,
-) -> Result<GoalSpec> {
+) -> Result<Understood> {
     relation::text(&request.question, 4096)?;
     let mut goal = if model.available() {
         let input = json!({"question":request.question,"language":request.language,"valid_at":request.valid_at,"facts":request.facts,"visible_entities":entities.iter().take(128).collect::<Vec<_>>(),"registered_types":types,"schema":schemars::schema_for!(GoalSpec)});
@@ -95,6 +102,15 @@ pub fn understand(
     };
     // Policy-relevant fields do not exist in GoalSpec. Hard bounds and real identities are rechecked in Query Core.
     goal.language = request.language.clone();
+    // Only the request sets the time. One that a model invents would hide facts; one that is
+    // dropped without a word would pass a fact of any time for an answer.
+    let unknowns = if request.valid_at.is_none() {
+        unapplied_time(&request.question, &goal)
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    };
     goal.valid_at = request.valid_at;
     goal.facts = request.facts.clone();
     goal.goal_id = relation::stable_id(
@@ -111,7 +127,29 @@ pub fn understand(
         ),
     )?;
     goal.validate()?;
-    Ok(goal)
+    Ok(Understood { goal, unknowns })
+}
+/// Names the time that the question or the model's reading of it holds.
+fn unapplied_time(question: &str, goal: &GoalSpec) -> Option<String> {
+    // A number from 1800 to 2099 that starts a word (`2019`, `2019-05-01`) and is no part of a
+    // seed's name. It may still be a count, so the text does not claim that it is a year.
+    let year = question
+        .split(|c: char| c.is_whitespace() || c.is_ascii_punctuation() && c != '-')
+        .map(|word| word.split('-').next().unwrap_or_default())
+        .find(|word| {
+            word.len() == 4
+                && ["18", "19", "20"].iter().any(|c| word.starts_with(c))
+                && word.bytes().all(|b| b.is_ascii_digit())
+                && !goal.seeds.iter().any(|seed| seed.label.contains(word))
+        });
+    let time = match (year, goal.valid_at) {
+        (Some(year), _) => format!("the question names {year}"),
+        (None, Some(at)) => format!("the model read the time {at} in the question"),
+        (None, None) => return None,
+    };
+    Some(format!(
+        "time: {time}; no time was applied, because the request has no valid_at"
+    ))
 }
 fn deterministic_goal(request: &AskRequest, entities: &[EntityView]) -> Result<GoalSpec> {
     let question = request.question.trim();

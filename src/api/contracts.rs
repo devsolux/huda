@@ -67,7 +67,7 @@ pub const OPERATIONS: &[Operation] = &[
         verb: "post",
         path: "/api/v1/assertions/review",
         tool: None,
-        description: "Explicit privileged review of an owned proposed assertion.",
+        description: "Explicit privileged review of an owned proposed assertion, or of a listed refresh of a reviewed one.",
         read_only: false,
     },
     Operation {
@@ -195,7 +195,7 @@ pub const OPERATIONS: &[Operation] = &[
         verb: "get",
         path: "/api/v1/proposals",
         tool: None,
-        description: "Read bounded caller-visible relation/type proposals without publishing them.",
+        description: "Read bounded caller-visible relation/type proposals without publishing them, refreshes that await review first.",
         read_only: true,
     },
     Operation {

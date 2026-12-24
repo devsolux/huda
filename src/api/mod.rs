@@ -174,7 +174,7 @@ impl App {
             }
             "list_proposals" => {
                 let _: Empty = decode(input)?;
-                self.proposals(caller)
+                self.store()?.proposals(caller)
             }
             "backup" => {
                 let request: BackupRequest = decode(input)?;
@@ -240,10 +240,11 @@ impl App {
             )
         };
         // No DB lock or snapshot is held during the local model call.
-        let goal = answer::understand(request, &entities, &types, self.model.as_ref())?;
+        let understood = answer::understand(request, &entities, &types, self.model.as_ref())?;
         let mut store = self.store()?;
         store.check_policy(caller, epoch)?;
-        Ok((store.query_goal(caller, goal)?, epoch))
+        let context = store.query_understood(caller, understood.goal, understood.unknowns)?;
+        Ok((context, epoch))
     }
     pub fn ask(&self, caller: &Caller, request: AskRequest) -> Result<AskResponse> {
         let (context, epoch) = self.context(caller, &request)?;
@@ -479,29 +480,6 @@ impl App {
         Ok(
             json!({"source_key":key,"scope":scope,"policy":serde_json::from_str::<Value>(&policy)?,"generation":generation,"revision":revision,"withdrawn":withdrawn}),
         )
-    }
-    fn proposals(&self, caller: &Caller) -> Result<Value> {
-        caller.require("read")?;
-        let store = self.store()?;
-        let mut statement=store.conn.prepare("SELECT proposal_id,reason,payload_json FROM relation_proposals WHERE scope IN(SELECT value FROM json_each(?1)) AND actor=?2 ORDER BY proposal_id LIMIT 101")?;
-        let rows = statement
-            .query_map(
-                params![serde_json::to_string(&caller.read_scopes)?, caller.actor],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                    ))
-                },
-            )?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let truncated = rows.len() > 100;
-        let mut values = Vec::new();
-        for (id, reason, payload) in rows.into_iter().take(100) {
-            values.push(json!({"proposal_id":id,"reason":reason,"payload":serde_json::from_str::<Value>(&payload)?}));
-        }
-        Ok(json!({"proposals":values,"truncated":truncated}))
     }
 }
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {

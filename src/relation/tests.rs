@@ -156,7 +156,9 @@ impl Fixture {
         .unwrap();
         let entities = self.store.visible_entities(&self.caller).unwrap();
         let types = self.store.list_types(&self.caller).unwrap();
-        answer::understand(&request, &entities, &types, &UnavailableModel).unwrap()
+        answer::understand(&request, &entities, &types, &UnavailableModel)
+            .unwrap()
+            .goal
     }
 }
 
@@ -364,7 +366,8 @@ fn empty_graph_produces_valid_unresolved_goal_without_model_or_network() {
         &store.list_types(&caller).unwrap(),
         &UnavailableModel,
     )
-    .unwrap();
+    .unwrap()
+    .goal;
     assert_eq!(goal.seeds.len(), 3);
     assert!(goal.seeds.iter().all(|seed| seed.entity_id.is_none()));
     let context = store.query_goal(&caller, goal).unwrap();
@@ -485,7 +488,9 @@ fn deterministic_dependency_questions_keep_their_direction() {
         ),
     ] {
         let request: AskRequest = serde_json::from_value(json!({ "question": question })).unwrap();
-        let goal = answer::understand(&request, &entities, &types, &UnavailableModel).unwrap();
+        let goal = answer::understand(&request, &entities, &types, &UnavailableModel)
+            .unwrap()
+            .goal;
         assert_eq!(goal.seeds.len(), 1, "{question}");
         assert_eq!(
             goal.target_slots[0].predicate,
@@ -532,7 +537,9 @@ fn a_label_inside_another_is_a_seed_only_when_it_is_named_itself() {
         ),
     ] {
         let request: AskRequest = serde_json::from_value(json!({ "question": question })).unwrap();
-        let goal = answer::understand(&request, &entities, &types, &UnavailableModel).unwrap();
+        let goal = answer::understand(&request, &entities, &types, &UnavailableModel)
+            .unwrap()
+            .goal;
         let seeds: Vec<_> = goal.seeds.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(seeds, labels, "{question}");
     }
@@ -960,7 +967,9 @@ fn a_local_entity_starts_no_item_read() {
     // Only lists the reads an expansion would make; nothing is fetched here.
     for (question, reads) in [("What does Project A depend on?", 0), ("Photosynthesis", 1)] {
         let request: AskRequest = serde_json::from_value(json!({ "question": question })).unwrap();
-        let goal = answer::understand(&request, &entities, &types, &UnavailableModel).unwrap();
+        let goal = answer::understand(&request, &entities, &types, &UnavailableModel)
+            .unwrap()
+            .goal;
         let context = app.store().unwrap().query_goal(&caller, goal).unwrap();
         assert!(!context.goal_coverage.goal_met, "{question}");
         let eligible = expand::eligible(&app, &caller, &context, epoch).unwrap();
@@ -1165,7 +1174,9 @@ impl Fixture {
         let request: AskRequest = serde_json::from_value(json!({ "question": question })).unwrap();
         let entities = self.store.visible_entities(&self.caller).unwrap();
         let types = self.store.list_types(&self.caller).unwrap();
-        answer::understand(&request, &entities, &types, &UnavailableModel).unwrap()
+        answer::understand(&request, &entities, &types, &UnavailableModel)
+            .unwrap()
+            .goal
     }
 }
 #[test]
@@ -1394,7 +1405,9 @@ fn model_input_over_budget_degrades_instead_of_failing() {
             .unwrap();
     let entities = f.store.visible_entities(&f.caller).unwrap();
     let types = f.store.list_types(&f.caller).unwrap();
-    let goal = answer::understand(&request, &entities, &types, &OversizedInputModel).unwrap();
+    let goal = answer::understand(&request, &entities, &types, &OversizedInputModel)
+        .unwrap()
+        .goal;
     assert_eq!(goal, f.goal());
     let context = f.store.query_goal(&f.caller, goal).unwrap();
     let response = answer::formulate(&context, &OversizedInputModel).unwrap();
@@ -1469,6 +1482,7 @@ fn a_rejected_assertion_stays_rejected_when_its_source_refreshes() {
                 expected_version: proposed.assertion_version,
                 expected_policy_epoch: epoch,
                 approve: false,
+                proposal_id: None,
             },
         )
         .unwrap();
@@ -1509,6 +1523,7 @@ fn a_rejected_statement_does_not_keep_removed_ones_alive() {
             expected_version: published.assertion_version,
             expected_policy_epoch: f.store.epochs().unwrap().policy,
             approve,
+            proposal_id: None,
         };
         f.store.review_assertion(&f.caller, request).unwrap();
     }
@@ -1522,6 +1537,278 @@ fn a_rejected_statement_does_not_keep_removed_ones_alive() {
         refreshed.withdrawn_assertion_ids,
         [proposed[1].assertion_id.clone()]
     );
+}
+impl Fixture {
+    fn review(
+        &mut self,
+        assertion: &str,
+        version: u64,
+        proposal: Option<&str>,
+        approve: bool,
+    ) -> Result<Published> {
+        let request = super::publish::ReviewAssertionRequest {
+            assertion_id: assertion.into(),
+            expected_version: version,
+            expected_policy_epoch: self.store.epochs().unwrap().policy,
+            approve,
+            proposal_id: proposal.map(Into::into),
+        };
+        self.store.review_assertion(&self.caller, request)
+    }
+    /// Imports the fixture's statement under manual review and returns its proposals.
+    fn import(&mut self, revision: &str, scope: &str) -> ImportResult {
+        let generation = self.store.source_generation(&self.caller, "source-json");
+        let mut batch = self.batch(revision, generation.unwrap(), true, self.data());
+        batch.request_key = format!("{scope}-{revision}-{}", batch.expected_generation);
+        batch.scope_key = scope.into();
+        if scope != "facet" {
+            batch.data = ExtractedData::default();
+        }
+        self.store.publish_source(&self.caller, batch).unwrap()
+    }
+    /// What `list_proposals` shows, as proposal ID, assertion version and status.
+    fn pending(&self) -> Vec<(String, u64, String)> {
+        let listed = self.store.proposals(&self.caller).unwrap();
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        listed["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    text(&row["proposal_id"]),
+                    row["assertion_version"].as_u64().unwrap(),
+                    text(&row["assertion_status"]),
+                )
+            })
+            .collect()
+    }
+}
+#[test]
+fn a_reviewer_decides_the_refresh_of_a_reviewed_assertion() {
+    let mut f = Fixture::new();
+    f.admit(false);
+    let first = f.import("1", "facet").published[0].clone();
+    let id = first.assertion_id.clone();
+    f.review(&id, 1, None, true).unwrap();
+    let second = f.import("2", "facet").proposal_ids;
+    let third = f.import("3", "facet").proposal_ids;
+    let request = RelationRequest {
+        relation_id: first.relation_id.clone(),
+        tx_as_of: None,
+    };
+    let view = f.store.get_relation(&f.caller, request.clone()).unwrap();
+    assert!(view.assertions[0].stale);
+    // Only the newest reading waits. Neither the replaced one, another version, nor a review
+    // that names no refresh decides it.
+    let pending = f.pending();
+    assert_eq!(pending, [(third[0].clone(), 2, "active".into())]);
+    for (version, proposal) in [(2, Some(&second[0])), (1, Some(&third[0])), (2, None)] {
+        let error = f.review(&id, version, proposal.map(String::as_str), true);
+        assert_eq!(error.unwrap_err().code, "VERSION_CONFLICT");
+    }
+    let approved = f.review(&id, 2, Some(&third[0]), true).unwrap();
+    assert_eq!(approved.assertion_version, 3);
+    let view = f.store.get_relation(&f.caller, request.clone()).unwrap();
+    assert!(!view.assertions[0].stale);
+    let origin = &view.assertions[0].origin;
+    assert_eq!(origin.source_revision.as_deref(), Some("3"));
+    assert!(!origin.operation_id.is_empty());
+    let pending = f.pending();
+    assert!(pending.is_empty());
+    let error = f.review(&id, 3, Some(&third[0]), false).unwrap_err();
+    assert_eq!(error.code, "VERSION_CONFLICT");
+    // A refresh can be rejected, and a later one approved again.
+    let fourth = f.import("4", "facet").proposal_ids;
+    f.review(&id, 3, Some(&fourth[0]), false).unwrap();
+    let error = f.store.get_relation(&f.caller, request.clone());
+    assert_eq!(error.unwrap_err().code, "NOT_FOUND");
+    let fifth = f.import("5", "facet").proposal_ids;
+    let pending = f.pending();
+    assert_eq!(pending, [(fifth[0].clone(), 4, "rejected".into())]);
+    f.review(&id, 4, Some(&fifth[0]), true).unwrap();
+    let view = f.store.get_relation(&f.caller, request).unwrap();
+    assert!(!view.assertions[0].stale);
+}
+#[test]
+fn a_reviewed_revision_captured_again_waits_for_no_review() {
+    let mut f = Fixture::new();
+    f.admit(false);
+    let first = f.import("1", "facet").published[0].clone();
+    f.review(&first.assertion_id, 1, None, true).unwrap();
+    assert!(f.import("1", "facet").proposal_ids.is_empty());
+    // Another reading of the same revision does.
+    let mut data = f.data();
+    data.assertions[0].epistemic_kind = EpistemicKind::Hypothetical;
+    let mut batch = f.batch("1", 2, true, f.data());
+    batch.data = data;
+    batch.request_key = "read-again".into();
+    let again = f.store.publish_source(&f.caller, batch).unwrap();
+    f.review(&first.assertion_id, 2, Some(&again.proposal_ids[0]), true)
+        .unwrap();
+}
+#[test]
+fn a_withdrawn_source_closes_its_refreshes_and_another_scope_does_not() {
+    let mut f = Fixture::new();
+    f.admit(false);
+    let first = f.import("1", "facet").published[0].clone();
+    let id = first.assertion_id.clone();
+    f.review(&id, 1, None, false).unwrap();
+    let refresh = f.import("2", "facet").proposal_ids;
+    f.import("2", "other");
+    let pending = f.pending();
+    assert_eq!(pending, [(refresh[0].clone(), 2, "rejected".into())]);
+    let request = WithdrawSourceRequest {
+        source_key: "source-json".into(),
+        expected_generation: 3,
+        expected_policy_epoch: f.store.epochs().unwrap().policy,
+    };
+    f.store.withdraw_source(&f.caller, request).unwrap();
+    f.admit(false);
+    f.import("3", "other");
+    let pending = f.pending();
+    assert!(pending.is_empty());
+    let error = f.review(&id, 2, Some(&refresh[0]), true).unwrap_err();
+    assert_eq!(error.code, "VERSION_CONFLICT");
+}
+#[test]
+fn a_refresh_is_listed_to_the_owner_of_its_assertion() {
+    let mut f = Fixture::new();
+    let request = crate::runtime::auth::PrincipalRequest {
+        actor: "importer".into(),
+        read_scopes: ["local".into()].into(),
+        write_scopes: ["local".into()].into(),
+        permissions: ["read", "write", "ingest", "review"]
+            .map(String::from)
+            .into(),
+        expected_policy_epoch: f.store.epochs().unwrap().policy,
+    };
+    let token = "c".repeat(64);
+    f.store.add_principal(&f.caller, request, &token).unwrap();
+    let importer = f.store.authenticate(&token).unwrap();
+    let policy = SourcePolicy {
+        source_key: "source-json".into(),
+        scope: "local".into(),
+        allowed_actors: ["owner".into(), "importer".into()].into(),
+        allowed_types: ["core:DEPENDS_ON@1".into()].into(),
+        entity_namespaces: ["demo".into()].into(),
+        auto_admit_structured: false,
+        auto_admit_semantic: false,
+    };
+    let request = AdmitSourceRequest {
+        policy,
+        expected_policy_epoch: f.store.epochs().unwrap().policy,
+    };
+    f.store.admit_source(&f.caller, request).unwrap();
+    let first = f.import("1", "facet").published[0].clone();
+    f.review(&first.assertion_id, 1, None, true).unwrap();
+    // Versions before this one stored a refresh without its assertion and revision.
+    f.store
+        .conn
+        .execute(
+            "INSERT INTO relation_proposals VALUES('old','owner','local','source-json','refresh_requires_review','{}',1)",
+            [],
+        )
+        .unwrap();
+    let batch = f.batch("2", 1, true, f.data());
+    let refresh = f
+        .store
+        .publish_source(&importer, batch)
+        .unwrap()
+        .proposal_ids;
+    assert_eq!(f.pending(), [(refresh[0].clone(), 2, "active".into())]);
+    let listed = f.store.proposals(&importer).unwrap();
+    assert_eq!(listed["proposals"], json!([]));
+    f.review(&first.assertion_id, 2, Some(&refresh[0]), true)
+        .unwrap();
+}
+struct TimeModel(Option<i64>);
+impl LocalLlm for TimeModel {
+    fn available(&self) -> bool {
+        true
+    }
+    fn generate(&self, purpose: ModelUse, input: &Value) -> Result<Value> {
+        if matches!(purpose, ModelUse::Answer) {
+            assert!(input["relation_context"]["unknowns"].is_array());
+            return AnswerFixture.generate(purpose, input);
+        }
+        Ok(json!({
+            "schema_version": 1, "goal_id": "pending", "language": "en", "modality": "asserted",
+            "seeds": [{"seed_id": "s1", "label": "Project A", "entity_id": null}],
+            "relation_type_filter": {"mode": "open"}, "valid_at": self.0, "facts": {},
+            "qualifier_filter": {},
+            "target_slots": [{
+                "slot_id": "about", "predicate": {"kind": "relation_about_seed"},
+                "seed_ids": ["s1"], "required": true, "max_hops": 1
+            }]
+        }))
+    }
+}
+#[test]
+fn a_time_in_the_question_is_not_dropped_without_a_word() {
+    let mut f = Fixture::new();
+    let request = f.request("manual");
+    f.store.assert_relation(&f.caller, request).unwrap();
+    let entities = f.store.visible_entities(&f.caller).unwrap();
+    let types = f.store.list_types(&f.caller).unwrap();
+    let mut ask = |question: &str, valid_at: Option<i64>, model: &dyn LocalLlm| {
+        let request = json!({"question": question, "valid_at": valid_at});
+        let request: AskRequest = serde_json::from_value(request).unwrap();
+        let understood = answer::understand(&request, &entities, &types, model).unwrap();
+        assert_eq!(understood.goal.valid_at, valid_at);
+        let context = f
+            .store
+            .query_understood(&f.caller, understood.goal, understood.unknowns)
+            .unwrap();
+        answer::formulate(&context, model).unwrap()
+    };
+    let dated = "What did Project A depend on in 2019?";
+    // The model's reading, the model that read none, and no model at all.
+    for model in [
+        &TimeModel(Some(1_546_300_800_000)) as &dyn LocalLlm,
+        &TimeModel(None),
+        &UnavailableModel,
+    ] {
+        let response = ask(dated, None, model);
+        assert_eq!(response.unknowns.len(), 1);
+        assert!(response.unknowns[0].contains("names 2019;"));
+        assert!(!matches!(response.status, AnswerStatus::Answered));
+    }
+    let response = ask(
+        "What did Project A depend on back then?",
+        None,
+        &TimeModel(Some(5)),
+    );
+    assert!(response.unknowns[0].contains("read the time 5 "));
+    let response = ask("What does Project A depend on?", None, &TimeModel(None));
+    assert!(response.unknowns.is_empty());
+    assert!(matches!(response.status, AnswerStatus::Answered));
+    // A time that the request sets is applied, so nothing was dropped.
+    let response = ask(dated, Some(1_546_300_800_000), &UnavailableModel);
+    assert!(response.unknowns.iter().all(|u| !u.starts_with("time:")));
+}
+#[test]
+fn a_year_in_a_name_is_not_a_time() {
+    let entity = |name: &str| crate::relation::query::EntityView {
+        entity_id: format!("entity:{name}"),
+        namespace: "demo".into(),
+        kind: "concept".into(),
+        canonical_key: name.into(),
+        labels: vec![name.into()],
+    };
+    let unknowns = |question: &str| {
+        let request: AskRequest = serde_json::from_value(json!({"question": question})).unwrap();
+        let entities = [entity("Windows 2000"), entity("Kernel")];
+        answer::understand(&request, &entities, &[], &UnavailableModel)
+            .unwrap()
+            .unknowns
+    };
+    assert!(unknowns("What does Windows 2000 depend on?").is_empty());
+    assert!(unknowns("What does Kernel depend on for 20000 users and 512 hosts?").is_empty());
+    for dated in ["on 2019-05-01?", "since 2019, or later?", "(2019)?"] {
+        let found = unknowns(&format!("What did Kernel depend on {dated}"));
+        assert!(found[0].contains("names 2019;"), "{dated}");
+    }
 }
 #[test]
 fn one_type_spelled_twice_is_a_duplicate_anchor() {

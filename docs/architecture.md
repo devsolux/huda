@@ -24,7 +24,7 @@ No vector/FTS/code index is installed. Index failures cannot erase authority bec
 
 ## Source lifecycle
 
-Identity is source + stable assertion anchor + canonical relation + pinned extractor semantics, not job or goal ID. A partial extraction adds or updates eligible assertions. Replacement is permitted only for that exact stable scope, with complete enumeration, active publication permission and no unsupported outputs. Turning off auto-admission cannot downgrade a previously active head through an unreviewed refresh. Scope refreshes and source withdrawal preserve other sources and direct assertions. New source revisions make unrefreshed findings stale; they do not silently delete them.
+Identity is source + stable assertion anchor + canonical relation + pinned extractor semantics, not job or goal ID. A partial extraction adds or updates eligible assertions. Replacement is permitted only for that exact stable scope, with complete enumeration, active publication permission and no unsupported outputs. Turning off auto-admission cannot downgrade a previously active head through an unreviewed refresh: the new reading of an active or rejected assertion waits as a proposal that names its revision, and only a review of that proposal moves the head to it. Scope refreshes and source withdrawal preserve other sources and direct assertions. New source revisions make unrefreshed findings stale; they do not silently delete them.
 
 Jobs record commits in the same transaction as source publication. Cancellation/failure/restart cannot imply that an earlier atomic commit was undone. Restart recovery preserves committed-source reports. There are no automatic retry loops, recursive crawlers, model downloads or destructive recovery.
 
