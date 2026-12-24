@@ -1,4 +1,4 @@
-# Architecture — 1.4.0
+# Architecture
 
 ## Authority and responsibility
 

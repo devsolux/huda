@@ -1,17 +1,15 @@
 # Huda native packaging
 
-The implementation is `scripts/package_desktop.py`; it consumes already-built native binaries,
-Cargo metadata and the approved icon. It refuses wrong architecture, missing helper, missing
-lock or existing output. See `docs/desktop-build.md` (from the repository root).
+`scripts/package_desktop.py TARGET` packs already-built native programs with Cargo's metadata and the
+approved icon. It refuses a wrong architecture, a missing helper, a missing lock and an existing
+output. `scripts/check_package.py` checks the finished files. How to build each target is in
+`docs/desktop-build.md`; the file names, signing and the release are in `docs/release.md` (both from
+the repository root).
 
-macOS produces an ad-hoc local-test app, DMG and package for SoluxHub, Windows an unsigned
-per-user Setup EXE and portable ZIP, Linux a candidate Ubuntu 24.04 DEB. These are build recipes;
-**no binaries are included in the source tree**.
+macOS gets an app, packed as `.app.tar.gz` for SoluxHub and as a disk image. Windows gets one per-user
+installer, and Linux one AppImage. These are build recipes; **no binaries are included in the source
+tree**.
 
-Release qualification is never inferred from packaging. Only `--sign-from-env`, which the release
-workflow passes, reads signing credentials: with the certificate the macOS app and DMG are
-Developer ID signed, with an Apple ID too each is notarized and stapled, and the Windows
-executables and Setup are Authenticode signed; with empty ones the defaults above stay
-(docs/desktop-build.md, Operating-system signing). Native tests and real install/upgrade/uninstall
-qualification remain mandatory. Only a tag `v<version>` pushed on `main` publishes a release,
-after a person approves it in the `release` environment.
+Release qualification is never inferred from packaging. Native tests and real
+install/upgrade/uninstall qualification remain mandatory. A signing credential is read only when
+`--signing` names a way to sign that needs one, as the release workflow does.

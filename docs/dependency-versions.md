@@ -42,8 +42,10 @@ after the [2026-12-11 update](#2026-12-11-update) and the
 | Windows bindings / resources | windows-sys 0.101.0 / winresource 0.1.34 | https://docs.rs/windows-sys/latest/windows_sys/ · https://docs.rs/winresource/latest/winresource/ |
 | Test fixtures | tempfile 3.27.0 | https://docs.rs/tempfile/latest/tempfile/ |
 | Optional `code-adapter` parser | tree-sitter 0.27.3 (grammars below) | https://github.com/tree-sitter/tree-sitter/releases/tag/v0.27.3 |
-| CI Python | 3.15.3 | https://www.python.org/ |
+| Python of the checks and the release | 3.15.3 | https://www.python.org/ |
 | Windows installer compiler | Inno Setup 7.1.1 | https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1 |
+| AppImage runtime | type2-runtime 20251108 | https://github.com/AppImage/type2-runtime/releases/tag/20251108 |
+| Linux build container | Ubuntu 24.04 with rustup 1.29.3 | `packaging/linux/Dockerfile` |
 
 The developer scripts need Python 3.13 or later; `.python-version` names 3.15.3, the current
 stable release, which the release workflow installs (see
@@ -58,7 +60,7 @@ javascript, go, python and css 0.25.0, c 0.24.2, php 0.25.2, bash 0.25.1, swift 
 markdown 0.5.4, dart-orchard 0.7.1, typescript 0.23.2, rust 0.24.2, java 0.23.5, cpp 0.23.4,
 html 0.23.2, c-sharp 0.25.0, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
 `anyhow` retain compatible ranges which the real lock must resolve. The package/MCP/OpenAPI/schema version contracts are
-not dependency-update knobs; product version is 1.4.0, MCP 2026-07-28 and OpenAPI 3.1.2.
+not dependency-update knobs: MCP 2026-07-28 and OpenAPI 3.1.2. The product version is in `Cargo.toml`.
 
 ## GitHub actions: current release commits
 
@@ -68,7 +70,10 @@ not dependency-update knobs; product version is 1.4.0, MCP 2026-07-28 and OpenAP
 | actions/setup-python | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
 | actions/upload-artifact | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | actions/download-artifact | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
+| actions/cache | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` |
+| actions/attest | v4.2.2 | `1e69f48acb82d1966a394da916b4c1698aa569d6` |
 | sigstore/cosign-installer | v4.1.4 | `881c63bd87e38389154debd8331404ce7ca8a3ab` |
+| Azure/artifact-signing-action | v2.0.0 | `c7ab2a863ab5f9a846ddb8265964877ef296ee82` |
 
 The installer is told to install cosign **v3.1.7** (`cosign-release`), two patches newer than its
 default v3.1.5; it verifies the requested release with its pinned v3.1.5 bootstrap binary, against
@@ -80,6 +85,9 @@ Primary references:
 - https://github.com/actions/setup-python/releases/tag/v7.1.0
 - https://github.com/actions/upload-artifact/releases/tag/v7.0.2
 - https://github.com/actions/download-artifact/releases/tag/v8.0.2
+- https://github.com/actions/cache/releases/tag/v6.1.0
+- https://github.com/actions/attest/releases/tag/v4.2.2
+- https://github.com/Azure/artifact-signing-action/releases/tag/v2.0.0
 - https://github.com/sigstore/cosign-installer/releases/tag/v4.1.4
 - https://github.com/sigstore/cosign/releases/tag/v3.1.7
 - https://docs.github.com/en/actions/reference/runners/github-hosted-runners
@@ -96,6 +104,7 @@ and `ubuntu-24.04` were checked against `actions/runner-images` on 2026-10-09, a
 `v1.0.0` release run used them on 2026-10-13. This is version-source verification; the
 `sign` job passed on a 2026-10-16 `main` dispatch, the `v1.1.0` release run signed and attached
 every package, and actionlint was unavailable in the audit environment.
+`make audit` reports newer versions of the actions and tools (`scripts/outdated.py`).
 Subsequent updates are manual, reviewed changes; no floating action tags, update bots or
 automatic merging are used.
 
@@ -729,3 +738,34 @@ actions and tools against their latest releases.
   `x86_64-pc-windows-msvc`. C dependencies were not compiled for them, and nothing was linked or
   run. The desktop was not checked for them. The release workflow's `checks` job is the first build
   on Windows, Linux and Intel macOS with this lock.
+
+## 2026-12-24 release workflow for six targets
+
+Every version was read at its source on 2026-12-24: the latest release of each action, the commit
+of its tag from `git ls-remote`, and the published SHA-256 values.
+
+- **New actions:** actions/cache v6.1.0 for crates and build output, actions/attest v4.2.2 for an
+  additional GitHub attestation, and Azure/artifact-signing-action v2.0.0 for Authenticode. The
+  other four pins are still the latest releases.
+- **New build tools:** the static AppImage runtime type2-runtime 20251108, pinned by SHA-256 for
+  both architectures in `scripts/package_desktop.py`, and Ubuntu's `mksquashfs` 4.6.1. The AppImage
+  is made without appimagetool.
+- **Containers:** `packaging/linux/Dockerfile` builds on Ubuntu 24.04, and
+  `scripts/start_appimage.sh` starts the AppImage on Debian 13, Fedora 44 and AlmaLinux 10. They are
+  pinned by digest and come from Amazon's public mirror of the official images, because Docker Hub
+  limits anonymous downloads. The container's Python is the official image of `.python-version`.
+- **Runners:** `ubuntu-24.04-arm` and `windows-11-arm` are new. Linux stays on 24.04, now as the
+  glibc 2.39 baseline of the AppImage.
+- **Newer versions that were left out:** Rust 1.101.0, Inno Setup 7.2.0 and rustup 1.29.4 exist.
+  They are upgrades of their own, not part of this change.
+- `.github/actions/setup`, `.github/zizmor.yml` and `scripts/smoke_binary.py` are no longer used.
+
+**Verification** on native `aarch64-apple-darwin` and in the `linux/arm64` container, in a temporary
+copy with version 1.5.0:
+- `make release-check` passed in one run: `make ci` with Clippy and the Rust tests in three feature
+  sets on macOS and on Linux, `make security` and `make audit`. The three unmaintained-crate warnings
+  are the same as before.
+- The macOS app and the Linux aarch64 AppImage were built, checked and started. The AppImage opened
+  its window on Debian, Fedora and AlmaLinux.
+- Not run: Windows, Intel macOS, Linux x86_64, notarization, Azure signing, Sigstore, the GitHub
+  attestation and publishing. Only a run on GitHub can show those.

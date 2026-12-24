@@ -1,36 +1,23 @@
-# CI build-tool setup only. Never invoked by Huda or dev.sh.
+# Installs Inno Setup's compiler on a runner of the release workflow, for that run only. Nothing
+# else calls this file. The download is pinned by version and SHA-256, and its publisher is checked.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Version = '7.1.1'
-$Tag = 'is-7_1_1'
-$Name = "innosetup-$Version-x64.exe"
-$Headers = @{ 'User-Agent' = 'Huda-native-build'; 'Accept' = 'application/vnd.github+json' }
-# Authenticated metadata reads avoid the shared anonymous API rate limit on hosted runners.
-# The token leaves the environment before the downloaded installer runs.
-if ($env:GITHUB_TOKEN) {
-    $Headers['Authorization'] = "Bearer $env:GITHUB_TOKEN"
-    Remove-Item Env:GITHUB_TOKEN
-}
-$Release = Invoke-RestMethod -Uri "https://api.github.com/repos/jrsoftware/issrc/releases/tags/$Tag" -Headers $Headers
-$Assets = @($Release.assets | Where-Object { $_.name -eq $Name })
-if ($Assets.Count -ne 1 -or $Assets[0].digest -notmatch '^sha256:[0-9a-f]{64}$') {
-    throw 'The immutable installer release does not provide one SHA-256-identified asset.'
-}
-$Directory = Join-Path $env:RUNNER_TEMP 'huda-inno-7.1.1'
+$Sha256 = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+$Url = "https://github.com/jrsoftware/issrc/releases/download/is-$($Version.Replace('.', '_'))/innosetup-$Version-x64.exe"
+$Directory = Join-Path $env:RUNNER_TEMP "inno-setup-$Version"
 New-Item -ItemType Directory -Path $Directory | Out-Null
-$Installer = Join-Path $Directory $Name
-$Url = "https://github.com/jrsoftware/issrc/releases/download/$Tag/$Name"
-Invoke-WebRequest -Uri $Url -OutFile $Installer
-$Actual = (Get-FileHash -Path $Installer -Algorithm SHA256).Hash.ToLowerInvariant()
-if ("sha256:$Actual" -ne $Assets[0].digest) { throw 'Inno Setup SHA-256 mismatch.' }
+$Installer = Join-Path $Directory 'setup.exe'
+Invoke-WebRequest -Uri $Url -OutFile $Installer -MaximumRetryCount 3 -RetryIntervalSec 10
+if ((Get-FileHash -Path $Installer -Algorithm SHA256).Hash -ne $Sha256) { throw 'Inno Setup does not have the expected SHA-256.' }
 $Signature = Get-AuthenticodeSignature -FilePath $Installer
-if ($Signature.Status -ne 'Valid' -or $null -eq $Signature.SignerCertificate) { throw 'Inno Setup signature is invalid.' }
+if ($Signature.Status -ne 'Valid') { throw "The signature of Inno Setup is $($Signature.Status)." }
 $Publisher = $Signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-if ($Publisher -ne 'Pyrsys B.V.') { throw "Unexpected Inno Setup publisher: $Publisher" }
+if ($Publisher -ne 'Pyrsys B.V.') { throw "Unexpected publisher of Inno Setup: $Publisher" }
 $InstallPath = Join-Path $Directory 'compiler'
 $Process = Start-Process -FilePath $Installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$InstallPath`"") -Wait -PassThru
-if ($Process.ExitCode -ne 0) { throw "Inno Setup installer exited with $($Process.ExitCode)" }
-$Iscc = Join-Path $InstallPath 'ISCC.exe'
-if (-not (Test-Path -LiteralPath $Iscc -PathType Leaf)) { throw 'ISCC.exe missing after installer completion.' }
-"HUDA_ISCC=$Iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-Write-Host "Verified Inno Setup $Version compiler installed for this disposable runner."
+if ($Process.ExitCode -ne 0) { throw "The installer of Inno Setup ended with $($Process.ExitCode)." }
+$Compiler = Join-Path $InstallPath 'ISCC.exe'
+if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw 'ISCC.exe is missing after the installation.' }
+"HUDA_ISCC=$Compiler" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+Write-Host "Inno Setup $Version is installed for this run."

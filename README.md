@@ -79,15 +79,15 @@ external services unless you explicitly configure and authorize it.
 Huda is a **source candidate**, not a security-qualified release. Use a disposable profile while
 evaluating it.
 
-- The [release workflow](.github/workflows/release.yml) lints, tests, builds and packages all
-  four supported targets. Between releases, `make ci` checks the developer's own target.
+- The checks run on the developer's Mac, natively and in a Linux container, once before a release.
+  The [release workflow](.github/workflows/release.yml) builds, signs and checks the files of all
+  six targets ([releases and checks](docs/release.md)).
 - Native installation, login registration, tray, secret-store and upgrade testing is incomplete.
   So far, only an isolated desktop launch smoke test on Apple Silicon has been run.
 - The Windows named-pipe access controls are implemented but not yet natively qualified.
 - No release so far is Developer ID–signed, notarized or Authenticode-signed, so Gatekeeper and
   SmartScreen warn on first launch. The release workflow adds these signatures once its
-  `signing` environment holds the credentials
-  ([operating-system signing](docs/desktop-build.md#operating-system-signing)).
+  `signing` environment holds the credentials ([signing](docs/release.md#signing)).
 - Huda contains no updater ([updates](#updates)).
 - MCP over HTTP, some API routes and the remote, macOS and Windows Bridge backends are incomplete.
 - Huda speaks only MCP `2026-07-28`, and Claude Code 2.1.282 still opens with `initialize`, which
@@ -99,59 +99,62 @@ and in [open decisions](docs/open-decisions.md).
 
 ## Supported platforms
 
-| Platform | Target | Package |
+| Platform | File of version 1.2.3 | For |
 |---|---|---|
-| macOS, Apple Silicon | `aarch64-apple-darwin` | `.dmg` containing `Huda.app`; `macos-arm64.app.tar.gz` for SoluxHub |
-| macOS, Intel | `x86_64-apple-darwin` | `.dmg` containing `Huda.app`; `macos-x64.app.tar.gz` for SoluxHub |
-| Windows, x64 | `x86_64-pc-windows-msvc` | Per-user setup `.exe` and portable `.zip` |
-| Linux, x64 | `x86_64-unknown-linux-gnu` | `.deb` built against the Ubuntu 24.04 baseline |
+| macOS 13 or newer, Apple Silicon | `Huda-1.2.3-macos-aarch64.dmg` | Download |
+| | `Huda-1.2.3-macos-aarch64.app.tar.gz` | SoluxHub |
+| macOS 13 or newer, Intel | `Huda-1.2.3-macos-x86_64.dmg` | Download |
+| | `Huda-1.2.3-macos-x86_64.app.tar.gz` | SoluxHub |
+| Windows, x64 | `Huda-1.2.3-windows-x64.exe` (installer) | SoluxHub and download |
+| Windows, arm64 | `Huda-1.2.3-windows-arm64.exe` (installer) | SoluxHub and download |
+| Linux with glibc 2.39 or newer, x86_64 | `Huda-1.2.3-linux-x86_64.AppImage` | SoluxHub and download |
+| Linux with glibc 2.39 or newer, aarch64 | `Huda-1.2.3-linux-aarch64.AppImage` | SoluxHub and download |
+
+Releases up to 1.4.0 have other names, a `.deb` and a portable `.zip`, and no file for Linux aarch64
+or Windows arm64. SoluxHub installs only later ones.
 
 ## Installation
 
-Download the package for your platform from
-[GitHub Releases](https://github.com/devsolux/huda/releases), then verify it against the
-release's `SHA256SUMS`. On Linux:
+SoluxHub, the DevSolux launcher, installs Huda and keeps it up to date on macOS, Linux and Windows.
 
-```bash
-sha256sum --check --ignore-missing SHA256SUMS
-```
+Without it, download the file for your platform from
+[GitHub Releases](https://github.com/devsolux/huda/releases/latest):
 
-On macOS:
+- **macOS**: open the `.dmg` and move `Huda.app` to Applications before you enable launch at login.
+- **Windows**: run the installer. It needs no administrator rights.
+- **Linux**: make the AppImage executable and start it. It needs no libfuse2.
 
-```bash
-shasum -a 256 --check --ignore-missing SHA256SUMS
-```
+The release notes say how each file is signed and, where the system warns about a download, how to
+open it for the first time.
 
-On Windows, compare the output of `Get-FileHash -Algorithm SHA256 <file>` in PowerShell with the
-matching line in `SHA256SUMS`.
+### Checking a download
 
-Newer releases also include a [Sigstore](https://docs.sigstore.dev/cosign/) bundle
-(`<file>.sigstore.json`) for each asset. Set `TAG` to the release tag and `FILE` to the
-downloaded package, then verify it with cosign 3.x:
+Every file has a [Sigstore](https://docs.sigstore.dev/cosign/) bundle, `<file>.sigstore.json`. Set
+`TAG` to the release tag and `FILE` to the downloaded file, then check it with cosign 3:
 
 ```bash
 cosign verify-blob --bundle "$FILE.sigstore.json" --certificate-identity "https://github.com/devsolux/huda/.github/workflows/release.yml@refs/tags/$TAG" --certificate-oidc-issuer https://token.actions.githubusercontent.com "$FILE"
 ```
 
-For releases up to `v1.3.0`, the workflow file in that identity is `desktop.yml` instead of
-`release.yml`. A valid bundle proves which workflow run built the file. It is not an
-operating-system code signature. Releases published before signing was introduced include only `SHA256SUMS`.
-
-On macOS, move `Huda.app` to Applications before enabling launch at login.
+A valid bundle proves which workflow run built the file. It is not an operating-system signature.
+Up to `v1.3.0` the workflow file in that identity is `desktop.yml`, and `v1.0.0` has only
+`SHA256SUMS`. To compare a file with that list, use `sha256sum --check --ignore-missing SHA256SUMS`
+on Linux, `shasum -a 256 --check --ignore-missing SHA256SUMS` on macOS, and
+`Get-FileHash -Algorithm SHA256 <file>` in PowerShell.
 
 ### Updates
 
-On the Mac, SoluxHub (the DevSolux launcher) installs Huda and its updates from the
-`.app.tar.gz` package after checking its signature. Without it, and on Windows and Linux,
-download the new version from the release page and install it over the old one. Huda itself never
-looks for a new version.
+SoluxHub updates Huda after checking the signature of the new version. Without it, download the new
+version and install it over the old one; on Linux, replace the AppImage. Huda itself never looks for a
+new version. Before an update, choose **Quit Huda and Core** in Settings or in the tray menu, and quit
+the AI clients that use Huda. Your profile stays where it is.
 
 ## Quick start
 
-The packages install `huda` and `huda-desktop` side by side, which both executables require.
-The Linux package links both into `/usr/bin`. On macOS the helper is
-`Huda.app/Contents/MacOS/huda`, and on Windows it is `%LOCALAPPDATA%\Programs\Huda\huda.exe`;
-neither installer adds it to `PATH`.
+Every package holds the desktop, `huda-desktop`, and the command line program, `huda`. None is added
+to `PATH`. On macOS the command line program is `Huda.app/Contents/MacOS/huda`, and on Windows
+`%LOCALAPPDATA%\Programs\Huda\huda.exe`. On Linux the AppImage is both: it opens the desktop
+without an argument and is `huda` with one, for example `./Huda.AppImage status`.
 
 ```bash
 huda init         # create an empty offline profile and its credentials
@@ -318,7 +321,7 @@ always runs the pinned toolchain, even when another Rust comes first on `PATH`.
 ```bash
 rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
 ./dev.sh doctor     # check the host and toolchain
-./dev.sh setup      # validate optional .env, fetch locked crates and install Git hooks
+./dev.sh setup      # validate optional .env, fetch locked crates and install the pre-commit hook
 ./dev.sh check      # workflows, formatting, strict Clippy, source and SQLite checks
 ./dev.sh test       # default, headless and all-feature tests
 ./dev.sh build      # desktop and helper binaries
@@ -329,7 +332,7 @@ rustup toolchain install 1.100.1 --profile minimal --component rustfmt --compone
 ./dev.sh clean-all  # also remove target directories, Tauri schemas and mobile build output
 ```
 
-Setup uses `cargo fetch --locked` and `make hooks` (which requires `pre-commit`).
+Setup uses `cargo fetch --locked` and `make hooks` (which names a tool that is missing).
 If a root `.env` exists, setup validates its single-line `KEY=VALUE` syntax before fetching.
 Blank lines, comments, optional `export` and quoted values are supported. The file is read
 without loading its values into the shell.
@@ -337,78 +340,35 @@ without loading its values into the shell.
 Cleanup is scoped to the checkout. `clean-all` recognizes Tauri output under `gen/`
 and `src-tauri/gen/`.
 
-Packages are written to `dist/aarch64-apple-darwin/`, and existing packages are never
-overwritten. `check` and `test` run `make lint` and `make test`, the checks the release runs on
-every target, with the pinned toolchain.
+Packages are written to `dist/macos-aarch64/`, and existing packages are never overwritten. `check`
+and `test` run `make lint` and `make test` with the pinned toolchain.
 
-### Other targets
+### Linux on a Mac, and the other targets
 
 ```bash
-make ci      # the lock, a native toolchain, workflows, fmt, Clippy, source checks, the tests
-cargo build --locked --release --target x86_64-unknown-linux-gnu --features desktop,rest --bins
-python3 scripts/package_desktop.py --target x86_64-unknown-linux-gnu
+scripts/linux.sh check     # Clippy and the tests in a container of the Mac's architecture
+scripts/linux.sh package   # the AppImage, in dist/linux-aarch64
 ```
 
-The platform prerequisites are covered in [build and packaging](docs/desktop-build.md):
+The commands and prerequisites for Linux, Windows and an Intel Mac are in
+[build and packaging](docs/desktop-build.md).
 
-- Apple Command Line Tools on macOS
-- MSVC build tools and Inno Setup 7.1.1 on Windows
-- the system libraries on Ubuntu 24.04
+### Checks and releases
 
-### Continuous integration
-
-CI runs on your machine. GitHub Actions runs only the release workflow, and nothing starts on a
-push to a branch, a pull request or a schedule.
+While you work, run the formatter, the linter and the tests of what you changed. `make hooks`, once
+per clone, installs a pre-commit hook that checks format and secrets in seconds. A push starts
+nothing, here or on GitHub.
 
 | Command | What it runs |
 |---|---|
-| `make ci` | The committed `Cargo.lock`, a native toolchain, `make check` (workflows, formatting, Clippy, the source checks and the tests in three feature sets), no tracked secret file, and a worktree the checks left unchanged |
-| `make security` | gitleaks over the whole history, `make audit`, and actionlint and zizmor on the workflow |
-| `make audit` | Known vulnerabilities in `Cargo.lock`, from `cargo audit` (RustSec) and `trivy fs` |
-| `make hooks` | Installs the git hooks of [`.pre-commit-config.yaml`](.pre-commit-config.yaml), once per clone |
+| `make ci` | Formatting, linting, all tests and a build, on this Mac and on Linux in a container |
+| `make security` | Secrets in the history, vulnerabilities, misconfiguration and the workflow |
+| `make audit` | Known advisories, and what is outdated |
+| `make release-check` | All of them, once before a release, for the commit that gets the tag |
+| `make release-tag` | The tag, only for a commit that passed |
 
-The hooks gate every commit and push:
-
-- **pre-commit**: no secret file staged, gitleaks on the staged changes, `cargo fmt --check`,
-  the source checks, and for a workflow change `make check-workflows`, actionlint and zizmor.
-- **pre-push**: `make ci` for the pushed commit and `make security`. A tree that `make ci`
-  already passed on, as after `make github-push`, is not tested a second time.
-
-The tools are `brew install pre-commit gitleaks trivy actionlint zizmor act` and
-`cargo install cargo-audit --locked`. `make audit-schedule` runs `make audit` every day with
-launchd and posts a notification when it fails; `make audit-unschedule` removes it. `make act`
-runs the release workflow's preflight job in Docker as `linux/amd64`; with Docker Desktop on
-macOS its last step, the artifact upload, cannot reach act's artifact server and fails.
-
-[`release.yml`](.github/workflows/release.yml) starts when a tag `v` followed by the
-`Cargo.toml` version is pushed on `main`. Each run:
-
-1. Refuses a tag that is not on `main`, does not match the version, or has no section in
-   `CHANGELOG.md`.
-2. Runs the checks of `make ci` on all four targets, each on its own native runner, and builds
-   and packages them.
-3. Signs the macOS packages with Developer ID and has them notarized, and signs the Windows
-   ones with Authenticode, when the `signing` environment holds those credentials. With the
-   certificate alone macOS packages are signed but not notarized. Without it they keep an ad-hoc
-   signature, and Windows ones stay unsigned
-   ([operating-system signing](docs/desktop-build.md#operating-system-signing)).
-4. Signs every package and the combined `SHA256SUMS` keylessly with Sigstore cosign, then
-   verifies each signature.
-5. Publishes a GitHub release with the packages, checksums, signature bundles and the
-   changelog section as notes, after approval in the `release` environment. It never deletes
-   or replaces a release or an asset.
-
-Started by hand (`make github-workflow`) it is a dry run: steps 1 to 4, with the packages kept
-as workflow artifacts and nothing published. It uses Actions minutes, so start it before a
-release, not for each change.
-
-`make github-allow-action` sets the repository to allow only the actions the workflow uses
-and to give jobs a read-only token. `make github-signing-env` creates the `signing`
-environment, which only `main` and tags `v*` may use, for the signing credentials.
-`make github-release-env` creates the `release` environment, which only tags `v*` may use and
-where you (or `RELEASE_REVIEWER`) approve each release before it is published. Actions are
-pinned to release commits and updated manually. See
-[dependency versions](docs/dependency-versions.md) for the pinned versions.
+GitHub Actions only builds, signs and publishes a release. [Releases and checks](docs/release.md) has
+the tools to install, the steps of a release, signing and the repository's settings.
 
 ## Documentation
 
@@ -418,7 +378,8 @@ pinned to release commits and updated manually. See
 | [Relation model](docs/relation-model.md) | Entity and relation identity, roles, qualifiers and canonicalization |
 | [Operations](docs/operations.md) | Profiles, credentials, Core lifetime, backup and recovery |
 | [API contracts](docs/api-contracts.md) | Handler, REST and MCP operation contracts |
-| [Build and packaging](docs/desktop-build.md) | Per-platform build, packaging and signing boundaries |
+| [Releases and checks](docs/release.md) | Project profile, local checks, release steps, signing and SoluxHub |
+| [Build and packaging](docs/desktop-build.md) | Per-platform build and packaging |
 | [Desktop design](docs/desktop-design.md) | The desktop's design contract, tokens and deliberate gaps |
 | [Threat model](docs/threat-model.md) | Protected authority, controls and open security obligations |
 | [Evaluations](docs/evaluations.md) | Evaluation contract for native and semantic gates |

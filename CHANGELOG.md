@@ -4,24 +4,45 @@
 
 ### Added
 
-- Releases carry `Huda-<version>-macos-arm64.app.tar.gz` and `Huda-<version>-macos-x64.app.tar.gz`,
-  the packages SoluxHub installs and updates Huda from on the Mac. Huda itself contains no updater:
-  elsewhere, download the new version from the release page.
+- Releases for Linux on aarch64 and Windows on arm64.
+- SoluxHub, the DevSolux launcher, installs and updates Huda on macOS, Linux and Windows. The macOS
+  app is packed for it as `Huda-<version>-macos-<aarch64|x86_64>.app.tar.gz`, and the Windows
+  installer records its version and program for it in the registry. Huda itself contains no updater:
+  without SoluxHub, download the new version from the release page.
+- `docs/release.md` describes the checks, the steps of a release and its signing.
 
 ### Changed
 
-- Apple signing in the release workflow has three cases: Apple ID and certificate (Developer ID,
-  notarized), certificate only (Developer ID, not notarized, refused before) and no certificate
-  (ad-hoc; an Apple ID alone only gives a warning). The certificate must belong to the team
-  `BJN7MCFNM8`. Half a set stops the run in its first job. The app now has its own notarization
-  ticket, not only the DMG. The secret `APPLE_APP_SPECIFIC_PASSWORD` is now `APPLE_PASSWORD`;
-  `APPLE_SIGNING_IDENTITY` and the App Store Connect key are gone.
-- The release workflow repeats a Sigstore signature that fails, up to five times.
+- **Linux: an AppImage replaces the `.deb`.** It runs on every system with glibc 2.39 or newer and
+  needs no installation. Without an argument it opens the desktop, and with one it is the `huda`
+  command, for example `Huda.AppImage mcp stdio`. Remove the old package with
+  `sudo apt remove huda`; your profile stays. Then connect your AI clients again and turn on launch
+  at login again, because both named the removed files.
+- **Windows: the installer is the only file.** The portable `.zip` is gone. The installer no
+  longer asks for a folder.
+- Release files have new names, `Huda-<version>-<system>-<architecture>`, for example
+  `Huda-1.2.3-macos-aarch64.dmg` and `Huda-1.2.3-windows-x64.exe`.
+- The release workflow builds, signs, checks and publishes six targets. It compares the finished
+  files with a signing plan, starts each program on its own architecture, opens the AppImages on
+  Debian, Fedora and AlmaLinux, and installs, updates and uninstalls the Windows installers. A
+  release whose macOS signature would be weaker than the published one is refused.
+- macOS signing has three cases: with an Apple ID or an API key (Developer ID, notarized), with the
+  certificate only (Developer ID, not notarized), and without one (ad-hoc). The certificate must
+  belong to the team `BJN7MCFNM8`. Half a set stops the run in its first job. The app now has its own
+  notarization ticket, not only the DMG. The secret `APPLE_APP_SPECIFIC_PASSWORD` is now
+  `APPLE_PASSWORD`; `APPLE_SIGNING_IDENTITY` is gone.
+- Windows signing uses Azure Artifact Signing instead of a `.pfx` file. `WINDOWS_CERTIFICATE` and
+  `WINDOWS_CERTIFICATE_PASSWORD` are no longer used.
+- The full checks run once before a release, not for a commit or a push. `make release-check` runs
+  them, and `make release-tag` makes the tag only for the commit they passed on. The pre-push hook is
+  gone, and the pre-commit hook takes seconds; run `make hooks` once to switch. `make ci` now also
+  runs Clippy and the tests on Linux, in a container, and builds the release programs. `make audit`
+  also reports outdated crates, actions and tools.
 - Claude Code now loads the shared rules: `CLAUDE.md` imports `AGENTS.md` with `@AGENTS.md`
   instead of only linking to it, and keeps just what is specific to Claude Code. The dependency
   and runtime standards skill reaches Claude Code through a relative symlink in `.claude/skills/`,
   while Codex reads it from `.agents/skills/`, so both use one copy. `AGENTS.md` no longer
-  repeats that skill's rules, and gains the local-CI rule that only `CLAUDE.md` had.
+  repeats that skill's rules, and holds the rules for checks and releases.
 - The copyright notice is `Copyright (c) DevSolux (www.devsolux.com)`, without a year, in
   `LICENSE`, both About panels, the macOS bundle and the Windows file details. The license is
   still MIT.
@@ -76,8 +97,7 @@
   before its body was read still gets its answer, a REST path segment with `&` or `+` is not cut,
   and on Windows cancelling a request while it is written no longer spins forever.
 - The Linux Bridge starts for a user who already runs more than 64 threads.
-- `make ci-push`, the pre-push check, refuses a worktree with untracked files, and
-  `make github-pull` fails when it cannot read origin instead of reporting nothing to pull.
+- `make github-pull` fails when it cannot read origin instead of reporting nothing to pull.
 
 ## 1.4.0 — 2026-12-11
 

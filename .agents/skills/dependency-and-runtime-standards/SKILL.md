@@ -13,8 +13,8 @@ a passing check you didn't observe.
 
 - **Rust.** [`rust-toolchain.toml`](../../../rust-toolchain.toml) pins the exact toolchain
   (`1.100.1`). `Cargo.toml` sets `edition = "2024"` and `rust-version = "1.100"`, the major and
-  minor of that pin. The release workflow reads the pin through `.github/actions/setup`, so a
-  workflow never names a Rust version itself.
+  minor of that pin. The release workflow and `scripts/linux.sh` read the pin from that file, so
+  neither names a Rust version itself.
   - When you change the pin, update these together: `rust-toolchain.toml`, `rust-version`, the
     README badge and prerequisites, `docs/dependency-versions.md`, `docs/desktop-build.md` and
     the versions in this skill.
@@ -62,7 +62,7 @@ Use the rules below for `[dependencies]`, `[dev-dependencies]`, `[build-dependen
 - **`[lints.cargo]`** keeps `unused_dependencies = "warn"`. Remove a dependency it reports;
   don't allow the lint.
 - **`[lints.rust]`** denies `unsafe_op_in_unsafe_fn`.
-- **`[lints.clippy]`** warns on `all`. `make ci` runs Clippy with `-D warnings` on all targets
+- **`[lints.clippy]`** warns on `all`. `make lint` runs Clippy with `-D warnings` on all targets
   and all features.
 
 ## Rust 1.100 and edition 2024 idioms
@@ -93,12 +93,15 @@ Use the rules below for `[dependencies]`, `[dev-dependencies]`, `[build-dependen
    - Run `cargo generate-lockfile` or `cargo update`.
    - Run `cargo metadata --format-version 1 --locked > /dev/null`.
    - Review the `Cargo.lock` diff.
-5. **Verify.**
-   - Run `make ci`: formatting, strict Clippy, the source checks and the tests in three feature
-     sets.
-   - Run `make security`: gitleaks, `cargo audit`, trivy, actionlint and zizmor.
-   - Native macOS arm64 is the only local evidence. The release workflow's `checks` job is the
-     only check of Windows, Linux and Intel macOS. Say that; don't claim those targets.
+5. **Verify.** An upgrade touches the whole project, so its own checks are:
+   - `make lint` and `make test`: formatting, strict Clippy, the source checks and the tests in
+     three feature sets.
+   - `cargo audit`, for the advisories of the new lock.
+   - `scripts/linux.sh check`, when a crate changed that has code of its own for Linux.
+   - Not `make ci`, `make security`, `make audit` or `make release-check`: those run only when the
+     owner asks for a release or names one of them (`AGENTS.md`, Checks and releases).
+   - The Mac and its Linux container are the only local evidence. Windows and Intel macOS are
+     checked only by the release workflow's `build` job. Say that; don't claim those targets.
 6. **Record it.**
    - In `CHANGELOG.md` under Unreleased: Changed for upgrades, Security for advisories.
    - In `docs/dependency-versions.md`: update the table, and add a dated section saying what

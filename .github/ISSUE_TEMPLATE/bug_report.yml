@@ -19,10 +19,12 @@ body:
     attributes:
       label: Target
       options:
-        - aarch64-apple-darwin
-        - x86_64-apple-darwin
-        - x86_64-pc-windows-msvc
-        - x86_64-unknown-linux-gnu
+        - macos-aarch64
+        - macos-x86_64
+        - windows-x64
+        - windows-arm64
+        - linux-x86_64
+        - linux-aarch64
         - other
     validations:
       required: true
@@ -36,7 +38,7 @@ body:
         - MCP stdio
         - REST (opt-in)
         - Packaging / installer
-        - Build / CI
+        - Build or checks
     validations:
       required: true
   - type: textarea

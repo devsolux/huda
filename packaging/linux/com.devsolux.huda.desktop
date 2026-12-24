@@ -4,7 +4,6 @@ Type=Application
 Name=Huda
 Comment=Local relation-first knowledge space
 Exec=huda-desktop
-TryExec=huda-desktop
 Icon=com.devsolux.huda
 Terminal=false
 Categories=Office;Utility;

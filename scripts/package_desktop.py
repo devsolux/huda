@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""Package already-built native binaries. No build, install, login change or data mutation.
+"""Packs built programs into the files of a release (scripts/release_files.py lists the names).
 
-Requires Python >=3.13 (.python-version names the one the release uses). Native tools:
-codesign/hdiutil (macOS), dpkg-deb (Linux), ISCC 7.1 (Windows installer).
+    package_desktop.py TARGET                    every file of TARGET, in dist/TARGET
+    package_desktop.py TARGET --signing KIND     the same on macOS, signed as the plan says
+    package_desktop.py TARGET --step STEP        one part of a Windows installer that gets
+                                                 Authenticode signatures between the parts
+    package_desktop.py TARGET --app              only Huda.app, in dist/TARGET
+    package_desktop.py TARGET --dev-app          the debug build as Huda.app, below target/
+    package_desktop.py --delete-signing-files    removes a temporary keychain that was left
 
-Packages are ad-hoc signed on macOS and unsigned on Windows. Only with --sign-from-env, and only
-when the environment holds complete credentials, do they get an operating-system signature:
-Developer ID with the hardened runtime and, with an Apple ID, notarization and a stapled ticket
-(codesign, xcrun notarytool and stapler), or Authenticode (signtool). Empty credentials fall back
-to the default signature; partly set ones are refused. Credentials are never read without the
-flag, never printed, and kept only in a temporary keychain, certificate store entry or file that
-is removed afterwards. docs/desktop-build.md, Operating-system signing, lists the variables.
+It compiles nothing, installs nothing and touches no user data. It needs Python 3.13 or newer and
+the system's own tools: codesign, hdiutil and xcrun on macOS; mksquashfs, ldd and dpkg-query on
+Ubuntu; Inno Setup 7.1 (HUDA_ISCC) on Windows.
+
+--signing is a case of docs/release.md, Signing: ad-hoc (the default), developer-id, apple-id or
+api-key. The last two are also notarized. Each case reads only its own variables, and a value that
+is missing or does not work ends the run: it never falls back to a weaker signature.
 """
 
 import argparse
 import base64
 import binascii
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 import contextlib
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -32,39 +38,65 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import zipfile
+import urllib.request
+
+import release_files
 
 ROOT = Path(__file__).resolve().parents[1]
+AMD64 = frozenset({"x86_64", "amd64"})
+ARM64 = frozenset({"arm64", "aarch64"})
+
+
+@dataclass(frozen=True)
+class Target:
+    triple: str
+    system: str
+    machines: frozenset[str]  # the computers that pack it
+
+
 TARGETS = {
-    "aarch64-apple-darwin": ("Darwin", {"arm64", "aarch64"}),
-    "x86_64-apple-darwin": ("Darwin", {"x86_64", "amd64"}),
-    "x86_64-pc-windows-msvc": ("Windows", {"amd64", "x86_64"}),
-    "x86_64-unknown-linux-gnu": ("Linux", {"x86_64", "amd64"}),
+    "linux-x86_64": Target("x86_64-unknown-linux-gnu", "Linux", AMD64),
+    "linux-aarch64": Target("aarch64-unknown-linux-gnu", "Linux", ARM64),
+    "macos-aarch64": Target("aarch64-apple-darwin", "Darwin", ARM64),
+    "macos-x86_64": Target("x86_64-apple-darwin", "Darwin", AMD64),
+    "windows-x64": Target("x86_64-pc-windows-msvc", "Windows", AMD64),
+    # Cross-compiled: Azure's signing action does not run on an ARM runner.
+    "windows-arm64": Target("aarch64-pc-windows-msvc", "Windows", AMD64),
 }
 
-# Operating-system signing credentials, read only with --sign-from-env. SIGNING_SECRETS in the
-# Makefile lists the same names: the only stored secrets the release workflow may read.
+# The names of the signing secrets are the same in every project.
 MAC_CERTIFICATE = ("APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD")
 MAC_APPLE_ID = ("APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID")
-WINDOWS_CERTIFICATE = ("WINDOWS_CERTIFICATE", "WINDOWS_CERTIFICATE_PASSWORD")
-SIGNING_VARIABLES = (*MAC_CERTIFICATE, *MAC_APPLE_ID, *WINDOWS_CERTIFICATE)
+MAC_API_KEY = ("APPLE_API_KEY", "APPLE_API_ISSUER", "APPLE_API_PRIVATE_KEY")
+MAC_SIGNING = {
+    "ad-hoc": (),
+    "developer-id": MAC_CERTIFICATE,
+    "apple-id": (*MAC_CERTIFICATE, *MAC_APPLE_ID),
+    "api-key": (*MAC_CERTIFICATE, *MAC_API_KEY),
+}
 # Kept byte for byte; every other value loses surrounding whitespace, such as a final newline.
-PASSWORDS = frozenset({"APPLE_CERTIFICATE_PASSWORD", "APPLE_PASSWORD",
-                       "WINDOWS_CERTIFICATE_PASSWORD"})
+PASSWORDS = frozenset({"APPLE_CERTIFICATE_PASSWORD", "APPLE_PASSWORD"})
 # The team of the owner's Developer ID. SoluxHub accepts no other.
 MAC_TEAM = "BJN7MCFNM8"
-# The architecture in the name of the package SoluxHub installs, Huda-<version>-macos-<arch>.app.tar.gz.
-MAC_PACKAGE_ARCH = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x64"}
-# An RFC 3161 timestamp keeps an Authenticode signature valid after its certificate expires.
-WINDOWS_TIMESTAMP_URL = "http://timestamp.digicert.com"
+MINIMUM_MACOS = "13.0"
+# Apple usually answers within minutes. The job's own limit is longer than two of these.
 NOTARIZATION_TIMEOUT = "45m"
-# Imports the PFX named by HUDA_PFX with the password in HUDA_PFX_PASSWORD, so neither is on a
-# command line, and prints each imported certificate's thumbprint and whether it has its key.
-IMPORT_PFX = (
-    "$ErrorActionPreference = 'Stop'; "
-    "$password = ConvertTo-SecureString -String $env:HUDA_PFX_PASSWORD -AsPlainText -Force; "
-    "Import-PfxCertificate -FilePath $env:HUDA_PFX -CertStoreLocation Cert:\\CurrentUser\\My "
-    "-Password $password | ForEach-Object { '{0} {1}' -f $_.Thumbprint, $_.HasPrivateKey }")
+
+# The static start program of an AppImage (type 2). It needs no libfuse2 on the user's computer.
+APPIMAGE_RUNTIME = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-"
+APPIMAGE_RUNTIME_SHA256 = {
+    "x86_64": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+    "aarch64": "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
+}
+# What the window library opens while it runs; ldd does not see these. The names are those that
+# winit, x11-dl, xkbcommon-dl and wayland-sys ask for.
+OPENED_LIBRARIES = (
+    "libX11.so.6", "libX11-xcb.so.1", "libxcb.so.1", "libXcursor.so.1", "libXi.so.6",
+    "libXrandr.so.2", "libxkbcommon.so.0", "libxkbcommon-x11.so.0",
+    "libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1")
+KEYBOARD_LAYOUTS = "/usr/share/X11/xkb"
+# glibc belongs to the system. So do the graphics drivers, which nothing here links.
+GLIBC = re.compile(r"(ld-linux.*|linux-vdso|lib(c|m|dl|rt|pthread|resolv|util))\.so\.\d+")
 
 
 def metadata(root: Path = ROOT) -> dict[str, str]:
@@ -74,66 +106,17 @@ def metadata(root: Path = ROOT) -> dict[str, str]:
             "version": data["package"]["version"]}
 
 
-def run(*args: str | Path, timeout: int = 600) -> None:
-    subprocess.run([str(arg) for arg in args], check=True, timeout=timeout)
+def run(*args: str | Path, timeout: int = 600, env: Mapping[str, str] | None = None) -> None:
+    subprocess.run([str(arg) for arg in args], check=True, timeout=timeout, env=env)
 
 
-def run_private(*args: str | Path, timeout: int = 600, capture: bool = False, check: bool = True,
-                env: Mapping[str, str] | None = None) -> str:
-    """run() for a command line that carries a credential. A failure names only the program and
-    its subcommand, so the credential reaches neither an error message nor the log. Returns the
-    standard output when `capture` is set."""
-    program = f"{Path(str(args[0])).name} {args[1]}"
-    try:
-        result = subprocess.run([str(arg) for arg in args], timeout=timeout, text=True,
-                                capture_output=capture, env=env, check=False)
-    except subprocess.TimeoutExpired:
-        raise ValueError(f"{program} timed out") from None
-    if check and result.returncode != 0:
-        if capture and result.stderr:
-            print(result.stderr, file=sys.stderr)
-        raise ValueError(f"{program} failed with exit status {result.returncode}")
-    return result.stdout if capture else ""
-
-
-def signing_credentials(system: str, environ: Mapping[str, str]) -> dict[str, str] | None:
-    """The complete operating-system signing credentials for `system` in `environ`, or None
-    without a certificate: the fallback to an ad-hoc signature (macOS) or none (Windows, Linux).
-    On macOS they include the Apple ID that notarizes only when it is set. Each set is all or
-    nothing, and a partial one is refused: a release left unsigned because one secret was missing
-    is the failure this guards against."""
-    def value(name: str) -> str:
-        raw = environ.get(name, "")
-        return raw if name in PASSWORDS else raw.strip()
-
-    def complete(names: tuple[str, ...]) -> bool:
-        present = [name for name in names if value(name).strip()]
-        if present and len(present) < len(names):
-            missing = ", ".join(name for name in names if name not in present)
-            raise ValueError(f"Incomplete signing credentials: {missing} empty while "
-                             f"{', '.join(present)} set")
-        return bool(present)
-
-    if system == "Darwin":
-        apple_id = complete(MAC_APPLE_ID)
-        # Apple notarizes only an app signed with the certificate, so an Apple ID alone goes unused.
-        if not complete(MAC_CERTIFICATE):
-            return None
-        names = (*MAC_CERTIFICATE, *(MAC_APPLE_ID if apple_id else ()))
-    elif system == "Windows":
-        if not complete(WINDOWS_CERTIFICATE):
-            return None
-        names = WINDOWS_CERTIFICATE
-    else:
-        return None
-    return {name: value(name) for name in names}
-
-
-def decode_base64(name: str, value: str) -> bytes:
-    try:
-        return base64.b64decode("".join(value.split()), validate=True)
-    except binascii.Error:
-        raise ValueError(f"{name} is not base64") from None
+def output_of(*args: str | Path, timeout: int = 120) -> str:
+    """Standard output and error of a command that has to succeed. codesign prints to the second."""
+    result = subprocess.run([str(arg) for arg in args], text=True, timeout=timeout, check=False,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode != 0:
+        raise ValueError(f"{Path(str(args[0])).name} {args[1]} failed: {result.stdout.strip()}")
+    return result.stdout
 
 
 def target_directory(root: Path = ROOT) -> Path:
@@ -148,35 +131,36 @@ def target_directory(root: Path = ROOT) -> Path:
 
 
 def native_host(target: str) -> None:
-    system, machines = TARGETS[target]
-    if platform.system() != system or platform.machine().lower() not in machines:
-        raise ValueError(f"Packaging {target} requires its native OS/architecture; cross-packaging is not qualified")
-    if system == "Darwin":
+    wanted = TARGETS[target]
+    if platform.system() != wanted.system or platform.machine().lower() not in wanted.machines:
+        raise ValueError(f"{target} is not packed on {platform.system()} {platform.machine()}")
+    if wanted.system == "Darwin":
         check = subprocess.run(["sysctl", "-in", "sysctl.proc_translated"], text=True,
                                capture_output=True, check=False)
         if check.stdout.strip() == "1":
-            raise ValueError("Rosetta packaging is not a native Intel qualification run")
+            raise ValueError("This process runs under Rosetta, not on an Intel Mac")
 
 
 def check_binary(path: Path, target: str) -> None:
-    """Reject missing, symlinked or wrong-architecture inputs before making any package."""
+    """Refuses a missing or linked file and a program of another system or architecture. A
+    universal macOS program is refused too: every target has its own native one."""
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Expected a regular compiled binary: {path}")
+    arm = TARGETS[target].triple.startswith("aarch64")
     with path.open("rb") as source:
         header = source.read(4096)
-        if "apple" in target:
-            expected = 0x0100000C if target.startswith("aarch64") else 0x01000007
-            valid = len(header) >= 32 and header[:4] == b"\xcf\xfa\xed\xfe" and struct.unpack_from("<I", header, 4)[0] == expected
-        elif "linux" in target:
-            valid = len(header) >= 64 and header[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<H", header, 18)[0] == 62
-        else:
-            valid = False
-            if len(header) >= 64 and header[:2] == b"MZ":
-                offset = struct.unpack_from("<I", header, 0x3C)[0]
-                if 64 <= offset <= 1024 * 1024:
-                    source.seek(offset)
-                    signature = source.read(6)
-                    valid = signature == b"PE\0\0\x64\x86"
+        valid = False
+        if TARGETS[target].system == "Darwin":
+            valid = len(header) >= 32 and header[:4] == b"\xcf\xfa\xed\xfe" and \
+                struct.unpack_from("<I", header, 4)[0] == (0x0100000C if arm else 0x01000007)
+        elif TARGETS[target].system == "Linux":
+            valid = len(header) >= 64 and header[:6] == b"\x7fELF\x02\x01" and \
+                struct.unpack_from("<H", header, 18)[0] == (183 if arm else 62)
+        elif len(header) >= 64 and header[:2] == b"MZ":
+            offset = struct.unpack_from("<I", header, 0x3C)[0]
+            if 64 <= offset <= 1024 * 1024:
+                source.seek(offset)
+                valid = source.read(6) == b"PE\0\0" + struct.pack("<H", 0xAA64 if arm else 0x8664)
     if not valid:
         raise ValueError(f"Wrong executable format or architecture for {target}: {path}")
 
@@ -187,31 +171,16 @@ def copy_file(source: Path, destination: Path, executable: bool = False) -> None
     destination.chmod(0o755 if executable else 0o644)
 
 
-def binary_names(target: str) -> tuple[str, str]:
-    suffix = ".exe" if "windows" in target else ""
+def program_names(target: str) -> tuple[str, str]:
+    """The helper (command line, Core and MCP) and the desktop."""
+    suffix = ".exe" if TARGETS[target].system == "Windows" else ""
     return f"huda{suffix}", f"huda-desktop{suffix}"
 
 
-def collect_binaries(target: str, destination: Path, root: Path = ROOT,
-                     target_dir: Path | None = None) -> list[Path]:
-    """Copies the two checked release binaries of a native build to `destination`, so another
-    runner packages them: the release's build job hands them to its package job. Nothing in
-    `destination` is overwritten."""
-    source = (target_dir or target_directory(root)) / target / "release"
-    copied = []
-    for name in binary_names(target):
-        check_binary(source / name, target)
-        if (destination / name).exists():
-            raise ValueError(f"{destination / name} exists; nothing was overwritten")
-        copy_file(source / name, destination / name, executable=True)
-        copied.append(destination / name)
-    return copied
-
-
 def legal_and_build_info(destination: Path, target: str, root: Path = ROOT, *,
-                         signed: bool = False, notarized: bool = False) -> None:
-    """`signed` is an operating-system signature with a publisher identity (Developer ID or
-    Authenticode), not an ad-hoc one; `notarized` is Apple's notarization."""
+                         signing: str = "none") -> None:
+    """`signing` is the signature of the operating system: a case of MAC_SIGNING, "authenticode"
+    or "none"."""
     destination.mkdir(parents=True, exist_ok=True)
     for name in ("LICENSE", "NOTICE.md"):
         copy_file(root / name, destination / name)
@@ -219,12 +188,15 @@ def legal_and_build_info(destination: Path, target: str, root: Path = ROOT, *,
     if not lock.is_file():
         raise ValueError("A real Cargo.lock is required to identify the packaged dependency resolution")
     copy_file(lock, destination / "Cargo.lock")
-    # The complete transitive license obligations still need release review, not just MIT copying.
-    data = {**metadata(root), "target": target, "qualification": "unqualified-source-candidate",
+    data = {**metadata(root), "target": target,
             "cargo_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
             "source_revision": os.environ.get("GITHUB_SHA", "local-unverified"),
-            "signed_release": signed, "notarized": notarized}
+            "signed_release": signing not in {"none", "ad-hoc"},
+            "notarized": signing in {"apple-id", "api-key"}}
     (destination / "build-info.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+# macOS
 
 
 def copyright_line(root: Path = ROOT) -> str:
@@ -236,54 +208,79 @@ def copyright_line(root: Path = ROOT) -> str:
 
 
 def stage_mac(stage: Path, binaries: Path, target: str, root: Path = ROOT, *,
-              signed: bool = False, notarized: bool = False) -> Path:
+              signing: str = "ad-hoc") -> Path:
     info = metadata(root)
     app = stage / f"{info['name']}.app"
     contents = app / "Contents"
-    for name in ("huda", "huda-desktop"):
+    for name in program_names(target):
         check_binary(binaries / name, target)
         copy_file(binaries / name, contents / "MacOS" / name, executable=True)
     copy_file(root / "assets/icons/huda.icns", contents / "Resources/huda.icns")
-    legal_and_build_info(contents / "Resources", target, root, signed=signed, notarized=notarized)
+    legal_and_build_info(contents / "Resources", target, root, signing=signing)
     plist = {"CFBundleName": info["name"], "CFBundleDisplayName": info["name"],
              "CFBundleIdentifier": info["id"], "CFBundleExecutable": "huda-desktop",
              "CFBundleIconFile": "huda.icns", "CFBundlePackageType": "APPL",
              "CFBundleShortVersionString": info["version"], "CFBundleVersion": info["version"],
-             "LSMinimumSystemVersion": "13.0", "NSHighResolutionCapable": True,
+             "LSMinimumSystemVersion": MINIMUM_MACOS, "NSHighResolutionCapable": True,
              "NSHumanReadableCopyright": copyright_line(root),
              "LSApplicationCategoryType": "public.app-category.productivity"}
     (contents / "Info.plist").write_bytes(plistlib.dumps(plist, sort_keys=True))
     return app
 
 
-def sign_mac(app: Path, identity: str | None = None, keychain: Path | None = None) -> None:
-    """Without an identity, an ad-hoc signature: it permits local testing and is NOT Developer
-    ID or notarization. With one, Developer ID with the hardened runtime and a secure timestamp,
-    as notarization requires. The helper and the desktop first, then the bundle that seals them.
-    Refuses a Developer ID signature of another team."""
-    if identity is None:
-        command: tuple[str | Path, ...] = ("codesign", "--force", "--sign", "-")
-    else:
-        if keychain is None:
-            raise ValueError("A Developer ID signature needs the keychain that holds the identity")
-        command = ("codesign", "--force", "--timestamp", "--options", "runtime",
-                   "--sign", identity, "--keychain", keychain)
-    for name in ("huda", "huda-desktop"):
-        run(*command, app / "Contents/MacOS" / name)
-    run(*command, app)
-    run("codesign", "--verify", "--deep", "--strict", app)
-    if identity is not None:
-        for signed in (app / "Contents/MacOS/huda", app):
-            details = subprocess.run(["codesign", "--display", "--verbose=2", str(signed)],
-                                     capture_output=True, text=True, check=True, timeout=60).stderr
-            if f"TeamIdentifier={MAC_TEAM}" not in details.splitlines():
-                raise ValueError(f"{signed.name} is not signed by the team {MAC_TEAM}")
+def signing_values(signing: str, environ: Mapping[str, str]) -> dict[str, str]:
+    """The variables of this signing case and no others. An empty one is refused."""
+    values = {name: environ.get(name, "") if name in PASSWORDS else environ.get(name, "").strip()
+              for name in MAC_SIGNING[signing]}
+    if missing := [name for name, value in values.items() if not value.strip()]:
+        raise ValueError(f"Signing as {signing} needs {', '.join(missing)}")
+    if values.get("APPLE_TEAM_ID", MAC_TEAM) != MAC_TEAM:
+        raise ValueError(f"APPLE_TEAM_ID is not the team {MAC_TEAM}")
+    return values
+
+
+def decode_base64(name: str, value: str) -> bytes:
+    try:
+        return base64.b64decode("".join(value.split()), validate=True)
+    except binascii.Error:
+        raise ValueError(f"{name} is not base64") from None
+
+
+def signing_files() -> Path:
+    """The folder of the temporary keychain and key files. Its path is fixed, so that the release
+    can delete it in a step of its own even if this script was ended before it did."""
+    return Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "huda-signing"
+
+
+def security(*args: str | Path) -> None:
+    """One command of `security`, given on standard input, so that a password in it is not in the
+    list of running programs. A failure names the command and nothing else of it."""
+    quoted = []
+    for arg in map(str, args):
+        if any(character in arg for character in "\n\r\0"):
+            raise ValueError(f"security {args[0]}: a value contains a line break")
+        escaped = arg.replace("\\", "\\\\").replace('"', '\\"')
+        quoted.append(f'"{escaped}"')
+    result = subprocess.run(["security", "-i"], input=" ".join(quoted) + "\n", text=True,
+                            capture_output=True, check=False, timeout=120)
+    if result.returncode != 0:
+        raise ValueError(f"security {args[0]} failed with exit status {result.returncode}")
 
 
 def keychain_search_list() -> list[str]:
-    output = subprocess.run(["security", "list-keychains", "-d", "user"], capture_output=True,
-                            text=True, check=True, timeout=60).stdout
-    return [line.strip().strip('"') for line in output.splitlines() if line.strip()]
+    return [line.strip().strip('"')
+            for line in output_of("security", "list-keychains", "-d", "user").splitlines() if line.strip()]
+
+
+def delete_signing_files() -> None:
+    """Deleting a keychain also takes it out of the user's search list."""
+    folder = signing_files()
+    keychain = folder / "huda.keychain-db"
+    if keychain.exists():
+        run("security", "delete-keychain", keychain, timeout=60)
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        raise ValueError(f"Could not delete {folder}")
 
 
 def developer_id_identity(listing: str) -> str:
@@ -301,81 +298,42 @@ def developer_id_identity(listing: str) -> str:
 
 
 @contextlib.contextmanager
-def mac_signing_identity(credentials: Mapping[str, str]) -> Iterator[tuple[str, Path]]:
-    """A temporary keychain holding only the Developer ID certificate, first in the user's search
-    list while it is in use; afterwards the list is restored and the keychain deleted. Yields the
-    identity's SHA-1 and the keychain."""
-    with tempfile.TemporaryDirectory(prefix="huda-signing-") as temporary:
-        directory = Path(temporary)
-        keychain = directory / "huda-signing.keychain-db"
-        certificate = directory / "developer-id.p12"
-        certificate.write_bytes(decode_base64("APPLE_CERTIFICATE", credentials["APPLE_CERTIFICATE"]))
-        certificate.chmod(0o600)
+def mac_signing_identity(values: Mapping[str, str]) -> Iterator[tuple[str, Path]]:
+    """A temporary keychain with a random password that holds only the certificate. It is in the
+    user's search list while it is in use, because codesign builds the certificate chain from
+    there. Yields the identity's SHA-1 and the keychain."""
+    folder = signing_files()
+    delete_signing_files()
+    folder.mkdir(mode=0o700, parents=True)
+    keychain, certificate = folder / "huda.keychain-db", folder / "certificate.p12"
+    try:
+        certificate.touch(mode=0o600)
+        certificate.write_bytes(decode_base64("APPLE_CERTIFICATE", values["APPLE_CERTIFICATE"]))
         password = secrets.token_urlsafe(32)
-        searched = keychain_search_list()
-        run_private("security", "create-keychain", "-p", password, keychain)
-        try:
-            run("security", "set-keychain-settings", "-lut", "21600", keychain)
-            run_private("security", "unlock-keychain", "-p", password, keychain)
-            run_private("security", "import", certificate, "-k", keychain, "-f", "pkcs12",
-                        "-P", credentials["APPLE_CERTIFICATE_PASSWORD"], "-T", "/usr/bin/codesign")
-            certificate.unlink()
-            run_private("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
-                        "-s", "-k", password, keychain, capture=True)
-            run("security", "list-keychains", "-d", "user", "-s", keychain, *searched)
-            listing = run_private("security", "find-identity", "-v", "-p", "codesigning", keychain,
-                                  capture=True)
-            yield developer_id_identity(listing), keychain
-        finally:
-            subprocess.run(["security", "list-keychains", "-d", "user", "-s", *searched],
-                           check=False, timeout=60)
-            subprocess.run(["security", "delete-keychain", str(keychain)], check=False, timeout=60)
+        security("create-keychain", "-p", password, keychain)
+        security("set-keychain-settings", "-lut", "21600", keychain)
+        security("unlock-keychain", "-p", password, keychain)
+        security("import", certificate, "-k", keychain, "-f", "pkcs12",
+                 "-P", values["APPLE_CERTIFICATE_PASSWORD"], "-T", "/usr/bin/codesign")
+        certificate.unlink()
+        security("set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s",
+                 "-k", password, keychain)
+        run("security", "list-keychains", "-d", "user", "-s", keychain, *keychain_search_list())
+        yield developer_id_identity(
+            output_of("security", "find-identity", "-v", "-p", "codesigning", keychain)), keychain
+    finally:
+        delete_signing_files()
 
 
-def notarize(upload: Path, credentials: Mapping[str, str]) -> None:
-    """Has Apple's notary service check the archive or disk image and everything inside it."""
-    auth = ("--apple-id", credentials["APPLE_ID"], "--password", credentials["APPLE_PASSWORD"],
-            "--team-id", credentials["APPLE_TEAM_ID"])
-    output = run_private("xcrun", "notarytool", "submit", upload, *auth, "--wait",
-                         "--timeout", NOTARIZATION_TIMEOUT, "--output-format", "json",
-                         timeout=3600, capture=True, check=False)
-    submission = notary_submission(output)
-    if submission.get("status") != "Accepted":
-        if re.fullmatch(r"[0-9a-f-]{36}", submission.get("id", "")):
-            # The notary log names each problem; it holds no credential.
-            run_private("xcrun", "notarytool", "log", submission["id"], *auth, check=False)
-        raise ValueError(f"Notarization of {upload.name} ended {submission.get('status', 'without a result')}: "
-                         f"{submission.get('message', '')}")
-
-
-def notarize_app(app: Path, credentials: Mapping[str, str]) -> None:
-    """Notarizes the app and staples the ticket to it, so every package made from it afterwards
-    carries the ticket. Apple takes an app only inside an archive."""
-    with tempfile.TemporaryDirectory(prefix="huda-notary-") as temporary:
-        upload = Path(temporary) / f"{app.stem}.zip"
-        run("ditto", "-c", "-k", "--keepParent", app, upload)
-        notarize(upload, credentials)
-    run("xcrun", "stapler", "staple", app)
-    run("xcrun", "stapler", "validate", app)
-    run("spctl", "--assess", "--type", "execute", "--verbose=4", app)
-
-
-def sign_dmg(dmg: Path, identity: str, keychain: Path, credentials: Mapping[str, str]) -> None:
-    """Signs the disk image and, with an Apple ID, has it notarized and staples the ticket, so
-    Gatekeeper accepts it offline too."""
-    run("codesign", "--force", "--timestamp", "--sign", identity, "--keychain", keychain, dmg)
-    run("codesign", "--verify", "--strict", dmg)
-    if "APPLE_ID" in credentials:
-        notarize(dmg, credentials)
-        run("xcrun", "stapler", "staple", dmg)
-        run("xcrun", "stapler", "validate", dmg)
-
-
-def mac_package(app: Path, output: Path) -> None:
-    """The package SoluxHub installs: the finished app and nothing else. Without COPYFILE_DISABLE
-    macOS may add hidden ._ files, which SoluxHub refuses."""
-    subprocess.run(["tar", "-czf", str(output), "-C", str(app.parent), app.name], check=True,
-                   timeout=600, env={**os.environ, "COPYFILE_DISABLE": "1"})
+def sign_mac(app: Path, identity: str = "-", keychain: Path | None = None) -> None:
+    """From the inside out: the helper, then the app, which seals it and whose own program is the
+    desktop. The hardened runtime and the timestamp belong to a Developer ID signature only."""
+    bundle_id = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
+    command: list[str | Path] = ["codesign", "--force", "--sign", identity]
+    if keychain:
+        command += ["--keychain", keychain, "--timestamp", "--options", "runtime"]
+    run(*command, "--identifier", f"{bundle_id}.helper", app / "Contents/MacOS/huda")
+    run(*command, "--identifier", bundle_id, app)
 
 
 def notary_submission(output: str) -> dict[str, str]:
@@ -388,13 +346,106 @@ def notary_submission(output: str) -> dict[str, str]:
         if isinstance(answer, dict) else {}
 
 
-def dev_app(target: str, root: Path = ROOT, sign: bool = True, target_dir: Path | None = None) -> Path:
-    """The debug build as Huda.app. Started from a bare file, a desktop is named after that file
-    and has no identifier on macOS; inside the bundle it is Huda with the product's identifier, as
-    the packaged app is. Only the previous development bundle is replaced; dist/ is never touched."""
-    binaries = (target_dir or target_directory(root)) / target / "debug"
-    app = binaries / "Huda.app"
-    with tempfile.TemporaryDirectory(prefix=".huda-dev-", dir=binaries) as temporary:
+def notarize(upload: Path, values: Mapping[str, str]) -> None:
+    """Apple's notary service checks the archive or disk image and everything inside it. If it
+    refuses, its log is printed. notarytool takes the password of an Apple ID only as an argument
+    or from a terminal, so nothing here prints the command line."""
+    if "APPLE_API_KEY" in values:
+        key = signing_files() / "notary.p8"
+        key.touch(mode=0o600)
+        key.write_text(values["APPLE_API_PRIVATE_KEY"] + "\n", encoding="utf-8")
+        login = ["--key", str(key), "--key-id", values["APPLE_API_KEY"], "--issuer", values["APPLE_API_ISSUER"]]
+    else:
+        login = ["--apple-id", values["APPLE_ID"], "--password", values["APPLE_PASSWORD"],
+                 "--team-id", values["APPLE_TEAM_ID"]]
+    try:
+        result = subprocess.run(
+            ["xcrun", "notarytool", "submit", str(upload), *login, "--wait",
+             "--timeout", NOTARIZATION_TIMEOUT, "--output-format", "json"],
+            capture_output=True, text=True, check=False, timeout=3000)
+        answer = notary_submission(result.stdout)
+        if answer.get("status") == "Accepted" and result.returncode == 0:
+            return
+        if re.fullmatch(r"[0-9a-f-]{36}", answer.get("id", "")):
+            log = subprocess.run(["xcrun", "notarytool", "log", answer["id"], *login],
+                                 capture_output=True, text=True, check=False, timeout=300)
+            print(log.stdout, file=sys.stderr)
+        elif not answer:
+            print(result.stderr, file=sys.stderr)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"Notarization of {upload.name} timed out") from None
+    raise ValueError(f"Notarization of {upload.name} ended {answer.get('status', 'without a result')}: "
+                     f"{answer.get('message', '')}")
+
+
+def notarize_app(app: Path, values: Mapping[str, str]) -> None:
+    """Apple takes an app only inside an archive. The ticket is attached to the app itself, so
+    both files packed from it afterwards carry it."""
+    with tempfile.TemporaryDirectory(prefix="huda-notary-") as temporary:
+        upload = Path(temporary) / f"{app.stem}.zip"
+        run("ditto", "-c", "-k", "--keepParent", app, upload)
+        notarize(upload, values)
+    run("xcrun", "stapler", "staple", app)
+
+
+def mac_archive(app: Path, output: Path) -> None:
+    """The file SoluxHub installs: the finished app and nothing else. Without COPYFILE_DISABLE
+    macOS may add hidden ._ files, which SoluxHub refuses."""
+    run("tar", "-czf", output, "-C", app.parent, app.name, env={**os.environ, "COPYFILE_DISABLE": "1"})
+
+
+def mac_disk_image(app: Path, output: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="huda-image-", dir=app.parent) as temporary:
+        content = Path(temporary)
+        # Copied with its signature, ticket and links as they are.
+        run("ditto", app, content / app.name)
+        (content / "Applications").symlink_to("/Applications")
+        command = ("hdiutil", "create", "-volname", app.stem, "-srcfolder", content, "-format", "UDZO",
+                   "-ov", output)
+        try:
+            run(*command)
+        except subprocess.CalledProcessError:
+            # Another process, such as a virus scan of the new files, can hold the image briefly.
+            run("sleep", "10")
+            run(*command)
+
+
+def package_mac(target: str, binaries: Path, output: Path, signing: str, root: Path = ROOT) -> None:
+    values = signing_values(signing, os.environ)
+    archive, image = (output / name for name in release_files.package_names(metadata(root)["version"], target))
+    with tempfile.TemporaryDirectory(prefix="huda-stage-") as temporary, contextlib.ExitStack() as cleanup:
+        app = stage_mac(Path(temporary), binaries, target, root, signing=signing)
+        if signing == "ad-hoc":
+            sign_mac(app)
+        else:
+            identity, keychain = cleanup.enter_context(mac_signing_identity(values))
+            sign_mac(app, identity, keychain)
+        notarized = signing in {"apple-id", "api-key"}
+        if notarized:
+            notarize_app(app, values)
+        run("codesign", "--verify", "--deep", "--strict", app)
+        # Nothing inside the app changes from here on: both files hold this same app.
+        mac_archive(app, archive)
+        mac_disk_image(app, image)
+        if signing == "ad-hoc":
+            run("codesign", "--force", "--sign", "-", image)
+        else:
+            run("codesign", "--force", "--sign", identity, "--keychain", keychain, "--timestamp", image)
+        if notarized:
+            notarize(image, values)
+            run("xcrun", "stapler", "staple", image)
+
+
+def local_app(target: str, root: Path = ROOT, sign: bool = True, target_dir: Path | None = None,
+              profile: str = "debug", destination: Path | None = None) -> Path:
+    """Huda.app for this computer, signed ad hoc. Started from a bare file, a desktop is named
+    after that file and has no identifier on macOS; inside the bundle it is Huda with the product's
+    identifier, as the released app is. Only the previous Huda.app of the same place is replaced."""
+    binaries = (target_dir or target_directory(root)) / TARGETS[target].triple / profile
+    destination = destination or binaries
+    destination.mkdir(parents=True, exist_ok=True)
+    app = destination / "Huda.app"
+    with tempfile.TemporaryDirectory(prefix=".huda-dev-", dir=destination) as temporary:
         staged = stage_mac(Path(temporary), binaries, target, root)
         if sign:
             sign_mac(staged)
@@ -404,247 +455,181 @@ def dev_app(target: str, root: Path = ROOT, sign: bool = True, target_dir: Path 
     return app
 
 
-def stage_linux(stage: Path, binaries: Path, target: str, root: Path = ROOT) -> Path:
+# Linux
+
+
+def linux_libraries(programs: Sequence[Path]) -> dict[str, Path]:
+    """Name and file of every library the programs link or open, and of what those need in turn."""
+    cache = {}
+    for line in output_of("/sbin/ldconfig", "-p").splitlines():
+        if match := re.fullmatch(r"\s+(\S+) \(.*\) => (\S+)", line):
+            cache.setdefault(match[1], Path(match[2]))
+    if absent := [name for name in OPENED_LIBRARIES if name not in cache]:
+        raise ValueError(f"Missing on this computer: {', '.join(absent)} (packaging/linux/prerequisites.sh)")
+    found = {name: cache[name] for name in OPENED_LIBRARIES}
+    for file in (*programs, *found.values()):
+        for line in output_of("ldd", file).splitlines():
+            if "not found" in line:
+                raise ValueError(f"{file.name} needs a missing library: {line.strip()}")
+            if match := re.fullmatch(r"\s+(\S+) => (/\S+) \(0x[0-9a-f]+\)", line):
+                found.setdefault(match[1], Path(match[2]))
+    return {name: path for name, path in sorted(found.items()) if not GLIBC.fullmatch(name)}
+
+
+def stage_linux(stage: Path, binaries: Path, target: str, root: Path = ROOT,
+                libraries: Mapping[str, Path] | None = None) -> Path:
+    """The content of the AppImage. Each library has a folder of its own: AppRun uses only those
+    that the system does not have, because its graphics drivers need its own, newer ones."""
     info = metadata(root)
-    for name in ("huda", "huda-desktop"):
+    for name in program_names(target):
         check_binary(binaries / name, target)
-        copy_file(binaries / name, stage / "usr/lib/huda" / name, executable=True)
-        link = stage / "usr/bin" / name
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(f"../lib/huda/{name}")
+        copy_file(binaries / name, stage / "usr/bin" / name, executable=True)
+    if libraries is None:
+        libraries = linux_libraries([binaries / name for name in program_names(target)])
+    for name, source in libraries.items():
+        copy_file(source.resolve(), stage / "usr/lib" / name / name)
+        package = output_of("dpkg-query", "--search", f"*/{source.resolve().name}").split(":")[0]
+        copy_file(Path("/usr/share/doc") / package / "copyright", stage / "usr/share/doc" / package / "copyright")
+    if libraries:
+        # libxkbcommon does not start without the keyboard layouts.
+        for line in output_of("dpkg-query", "--listfiles", "xkb-data").splitlines():
+            if (file := Path(line)).is_file() and line.startswith((f"{KEYBOARD_LAYOUTS}/", "/usr/share/doc/xkb-data/c")):
+                copy_file(file, stage / line.lstrip("/"))
     legal_and_build_info(stage / "usr/share/doc/huda", target, root)
-    desktop = (root / "packaging/linux/com.devsolux.huda.desktop").read_text(encoding="utf-8")
-    desktop_path = stage / f"usr/share/applications/{info['id']}.desktop"
-    desktop_path.parent.mkdir(parents=True, exist_ok=True)
-    desktop_path.write_text(desktop, encoding="utf-8")
-    for size in (16, 24, 32, 48, 64, 128, 256, 512, 1024):
-        copy_file(root / f"assets/icons/huda-{size}.png",
-                  stage / f"usr/share/icons/hicolor/{size}x{size}/apps/{info['id']}.png")
-    control = stage / "DEBIAN/control"
-    control.parent.mkdir(parents=True, exist_ok=True)
-    # Fixed Ubuntu 24.04/glibc baseline; private core still does not require a running display.
-    control.write_text(
-        f"Package: huda\nVersion: {info['version']}\nArchitecture: amd64\n"
-        "Section: utils\nPriority: optional\nMaintainer: DevSolux\n"
-        "Depends: libc6 (>= 2.39), libgcc-s1, libstdc++6, libx11-6, libx11-xcb1, "
-        "libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libegl1, libgl1, dbus-user-session\n"
-        "Recommends: gnome-keyring | kwalletmanager\n"
-        "Description: Huda local relation-first knowledge space\n"
-        " Native desktop and private shared Core. Offline by default.\n"
-        " Login launch is opt-in; removal preserves all profile data.\n", encoding="utf-8")
+    copy_file(root / "packaging/linux/AppRun", stage / "AppRun", executable=True)
+    copy_file(root / f"packaging/linux/{info['id']}.desktop", stage / f"{info['id']}.desktop")
+    # The window icon is compiled in. This one is for the file itself and its menu entry.
+    copy_file(root / "assets/icons/huda-256.png", stage / f"{info['id']}.png")
+    (stage / ".DirIcon").symlink_to(f"{info['id']}.png")
     return stage
 
 
-def stage_windows(stage: Path, binaries: Path, target: str, root: Path = ROOT, *,
-                  signed: bool = False) -> Path:
+def appimage_runtime(target: str) -> bytes:
+    machine = target.removeprefix("linux-")
+    with urllib.request.urlopen(APPIMAGE_RUNTIME + machine, timeout=60) as answer:
+        runtime = answer.read()
+    if hashlib.sha256(runtime).hexdigest() != APPIMAGE_RUNTIME_SHA256[machine]:
+        raise ValueError(f"runtime-{machine} does not have the expected SHA-256")
+    return runtime
+
+
+def package_linux(target: str, binaries: Path, output: Path, root: Path = ROOT) -> None:
+    """An AppImage is its runtime followed by a squashfs image. It gets no update information:
+    SoluxHub is the only updater."""
+    [name] = release_files.package_names(metadata(root)["version"], target)
+    runtime = appimage_runtime(target)
+    with tempfile.TemporaryDirectory(prefix="huda-stage-") as temporary:
+        content = stage_linux(Path(temporary) / "AppDir", binaries, target, root)
+        image = Path(temporary) / "content.squashfs"
+        run("mksquashfs", content, image, "-root-owned", "-noappend", "-no-xattrs", "-quiet", "-no-progress",
+            "-comp", "zstd", "-Xcompression-level", "19")
+        (output / name).write_bytes(runtime + image.read_bytes())
+    (output / name).chmod(0o755)
+
+
+# Windows
+
+
+def windows_stage(target: str, root: Path = ROOT) -> Path:
+    return root / "dist/stage" / target
+
+
+def stage_windows(stage: Path, binaries: Path, target: str, root: Path = ROOT, *, signed: bool = False) -> Path:
     app = stage / "Huda"
-    for name in ("huda.exe", "huda-desktop.exe"):
+    for name in program_names(target):
         check_binary(binaries / name, target)
         copy_file(binaries / name, app / name, executable=True)
     copy_file(root / "assets/icons/huda.ico", app / "huda.ico")
-    legal_and_build_info(app, target, root, signed=signed)
+    legal_and_build_info(app, target, root, signing="authenticode" if signed else "none")
     return app
 
 
-def windows_signtool() -> Path:
-    """signtool.exe of the newest installed Windows SDK, or the one HUDA_SIGNTOOL names."""
-    configured = os.environ.get("HUDA_SIGNTOOL") or shutil.which("signtool.exe")
-    if configured:
-        return Path(configured)
-    kits = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits/10/bin"
-
-    def version(tool: Path) -> tuple[int, ...]:
-        try:
-            return tuple(int(part) for part in tool.parents[1].name.split("."))
-        except ValueError:
-            return ()
-
-    tools = sorted(kits.glob("*/x64/signtool.exe"), key=version)
-    if not tools:
-        raise ValueError("signtool.exe of the Windows SDK is required to sign; set HUDA_SIGNTOOL to its full path")
-    return tools[-1]
+def inno_setup(target: str, output: Path, root: Path = ROOT, *, uninstaller: Path | None = None) -> int:
+    """`uninstaller` is the folder in which Inno Setup looks for its signed uninstaller. Returns
+    the compiler's exit status."""
+    compiler = os.environ.get("HUDA_ISCC") or shutil.which("ISCC.exe")
+    if not compiler:
+        raise ValueError("Inno Setup 7.1 is required; set HUDA_ISCC to the full path of ISCC.exe")
+    info = metadata(root)
+    [name] = release_files.package_names(info["version"], target)
+    command = [compiler, f"/DAppVersion={info['version']}", f"/DAppIdentifier={info['id']}",
+               f"/DStageDir={windows_stage(target, root) / 'Huda'}", f"/DOutputDir={output}",
+               f"/DOutputName={name.removesuffix('.exe')}",
+               f"/DArchitecture={'arm64' if target == 'windows-arm64' else 'x64compatible'}"]
+    if uninstaller:
+        command.append(f"/DUninstallerDir={uninstaller}")
+    return subprocess.run([*command, str(root / "packaging/windows/Huda.iss")], check=False, timeout=900).returncode
 
 
-def imported_certificates(listing: str) -> list[tuple[str, bool]]:
-    """IMPORT_PFX's output: each imported certificate's thumbprint and whether it has its key."""
-    imported = []
-    for line in listing.splitlines():
-        if line.strip():
-            match = re.fullmatch(r"([0-9A-F]{40}) (True|False)", line.strip())
-            if not match:
-                raise ValueError("Unexpected output while importing WINDOWS_CERTIFICATE")
-            imported.append((match[1], match[2] == "True"))
-    return imported
+def package_windows(target: str, binaries: Path, output: Path, step: str | None, root: Path = ROOT) -> None:
+    """Without a step: the installer, unsigned. With Authenticode the release signs what each step
+    leaves:
 
-
-@contextlib.contextmanager
-def windows_signing_certificate(credentials: Mapping[str, str]) -> Iterator[str]:
-    """Imports WINDOWS_CERTIFICATE into the current user's certificate store for this run and
-    yields the thumbprint signtool signs with, so no password is on a command line. Everything it
-    imported is removed afterwards."""
-    with tempfile.TemporaryDirectory(prefix="huda-signing-") as temporary:
-        pfx = Path(temporary) / "authenticode.pfx"
-        pfx.write_bytes(decode_base64("WINDOWS_CERTIFICATE", credentials["WINDOWS_CERTIFICATE"]))
-        environment = {**os.environ, "HUDA_PFX": str(pfx),
-                       "HUDA_PFX_PASSWORD": credentials["WINDOWS_CERTIFICATE_PASSWORD"]}
-        listing = run_private("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                              IMPORT_PFX, capture=True, env=environment)
-    imported = imported_certificates(listing)
-    try:
-        signers = [thumbprint for thumbprint, has_key in imported if has_key]
-        if len(signers) != 1:
-            raise ValueError(f"WINDOWS_CERTIFICATE holds {len(signers)} certificates with a private "
-                             "key; exactly one is required")
-        yield signers[0]
-    finally:
-        for thumbprint, _ in imported:
-            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                            f"Remove-Item -LiteralPath Cert:\\CurrentUser\\My\\{thumbprint} -DeleteKey"],
-                           check=False, timeout=60)
-
-
-def signtool_sign(signtool: Path, thumbprint: str) -> tuple[str, ...]:
-    """signtool's signing command for the certificate store entry: SHA-256 file and timestamp
-    digests, and an RFC 3161 timestamp."""
-    return (str(signtool), "sign", "/sha1", thumbprint, "/s", "My", "/fd", "SHA256",
-            "/tr", WINDOWS_TIMESTAMP_URL, "/td", "SHA256", "/d", "Huda")
-
-
-def inno_sign_tool(signtool: Path, thumbprint: str) -> str:
-    """ISCC's /S value that signs Setup and its uninstaller: $q is a quote, $f the signed file."""
-    program, *arguments = signtool_sign(signtool, thumbprint)
-    return " ".join([f"$q{program}$q", *arguments, "$f"])
-
-
-def verify_windows(signtool: Path, *files: Path) -> None:
-    run(signtool, "verify", "/pa", *files)
-
-
-def windows_zip(app: Path, output: Path) -> None:
-    with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for path in sorted(app.rglob("*")):
-            if path.is_file():
-                archive.write(path, path.relative_to(app.parent).as_posix())
+    programs     dist/stage/TARGET/Huda/{huda,huda-desktop}.exe and dist/stage/TARGET/uninstaller.exe
+    installer    the installer around the signed programs and the signed uninstaller
+    """
+    stage = windows_stage(target, root)
+    folder, copy = stage / "uninstaller", stage / "uninstaller.exe"
+    if step in {None, "programs"}:
+        if stage.exists():
+            raise ValueError(f"{stage} exists; move it away first, nothing was overwritten")
+        stage_windows(stage, binaries, target, root, signed=step is not None)
+    if step:
+        if step == "programs":
+            # Without a signed uninstaller Inno Setup writes the one to sign, and ends with an error.
+            folder.mkdir()
+            inno_setup(target, output, root, uninstaller=folder)
+        written = list(folder.glob("uninst-*.e32"))
+        if len(written) != 1:
+            raise ValueError(f"Inno Setup wrote {len(written)} uninstallers to sign; exactly one is expected")
+        copy_file(*((written[0], copy) if step == "programs" else (copy, written[0])))
+    if step in {None, "installer"}:
+        if inno_setup(target, output, root, uninstaller=folder if step else None) != 0:
+            raise ValueError("Inno Setup did not build the installer")
+        shutil.rmtree(stage)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--target", choices=TARGETS, required=True)
-    parser.add_argument("--format", choices=("all", "app", "dmg", "deb", "zip", "installer", "dev-app"),
-                        default="all")
-    parser.add_argument("--binaries", type=Path, metavar="DIR",
-                        help="the built release binaries (default: Cargo's <target dir>/<target>/release)")
-    parser.add_argument("--collect-binaries", type=Path, metavar="DIR",
-                        help="copy the checked release binaries to DIR for packaging elsewhere, and package nothing")
-    parser.add_argument("--sign-from-env", action="store_true",
-                        help="sign for the operating system with the credentials in the environment; "
-                             "when they are empty, keep the default signature")
+    parser.add_argument("target", nargs="?", choices=TARGETS)
+    parser.add_argument("--signing", choices=MAC_SIGNING, default="ad-hoc")
+    parser.add_argument("--step", choices=("programs", "installer"))
+    parser.add_argument("--app", action="store_true")
+    parser.add_argument("--dev-app", action="store_true")
+    parser.add_argument("--delete-signing-files", action="store_true")
     args = parser.parse_args()
-    if args.collect_binaries and (args.binaries or args.sign_from_env or args.format != "all"):
-        parser.error("--collect-binaries only copies the binaries; it takes no other option")
+    if args.delete_signing_files:
+        delete_signing_files()
+        return 0
+    if not args.target:
+        parser.error("name a target")
+    system = TARGETS[args.target].system
+    if system != "Darwin" and (args.signing != "ad-hoc" or args.app or args.dev_app):
+        parser.error("--signing, --app and --dev-app are for macOS")
+    if system != "Windows" and args.step:
+        parser.error("--step is for Windows")
     native_host(args.target)
-    if args.collect_binaries:
-        for path in collect_binaries(args.target, args.collect_binaries):
-            print(path)
+    output = ROOT / "dist" / args.target
+    if args.dev_app:
+        print(local_app(args.target))
         return 0
-    if args.format == "dev-app":
-        if platform.system() != "Darwin":
-            raise ValueError("A development bundle exists only for macOS")
-        print(dev_app(args.target))
+    if args.app:
+        print(local_app(args.target, profile="release", destination=output))
         return 0
-    info = metadata()
-    system = platform.system()
-    allowed = {"Darwin": {"all", "app", "dmg"}, "Linux": {"all", "deb"},
-               "Windows": {"all", "zip", "installer"}}[system]
-    if args.format not in allowed:
-        raise ValueError("The requested format does not belong to this native target")
-    # Refused before anything is built when only some credentials are set.
-    credentials = signing_credentials(system, os.environ) if args.sign_from_env else None
-    binaries = args.binaries or target_directory() / args.target / "release"
-    if not (ROOT / "Cargo.lock").is_file():
-        raise ValueError("Cargo.lock missing: resolve, review and build with the same real lock first")
-    dist = ROOT / "dist" / args.target
-    dist.mkdir(parents=True, exist_ok=True)
-    base = f"Huda-{info['version']}-{args.target}"
-    outputs = {"Darwin": [f"{base}.app", f"{base}.dmg"], "Linux": [f"{base}.deb"],
-               "Windows": [f"{base}-portable.zip", f"{base}-setup.exe"]}[system]
+    names = release_files.package_names(metadata()["version"], args.target)
+    if existing := [name for name in names if (output / name).exists()]:
+        raise ValueError(f"{', '.join(existing)} exists in {output}; move it away first, nothing was overwritten")
+    output.mkdir(parents=True, exist_ok=True)
+    binaries = target_directory() / TARGETS[args.target].triple / "release"
     if system == "Darwin":
-        outputs.append(f"Huda-{info['version']}-macos-{MAC_PACKAGE_ARCH[args.target]}.app.tar.gz")
-    if any((dist / name).exists() for name in outputs):
-        raise ValueError(f"Output exists in {dist}. Move previous build artifacts explicitly; nothing was overwritten")
-    # The keychain or certificate store entry goes before the staging directory does.
-    with tempfile.TemporaryDirectory(prefix=".huda-stage-", dir=dist) as temporary, \
-            contextlib.ExitStack() as signing:
-        stage = Path(temporary)
-        if system == "Darwin":
-            dmg = dist / f"{base}.dmg"
-            notarized = credentials is not None and "APPLE_ID" in credentials
-            identity = keychain = None
-            if credentials:
-                identity, keychain = signing.enter_context(mac_signing_identity(credentials))
-            app = stage_mac(stage, binaries, args.target, signed=credentials is not None, notarized=notarized)
-            sign_mac(app, identity, keychain)
-            if credentials and notarized:
-                notarize_app(app, credentials)
-            if args.format in {"all", "dmg"}:
-                image_source = stage / "image"
-                image_source.mkdir()
-                shutil.copytree(app, image_source / "Huda.app")
-                (image_source / "Applications").symlink_to("/Applications")
-                run("hdiutil", "create", "-volname", "Huda", "-srcfolder", image_source,
-                    "-format", "UDZO", dmg)
-                run("hdiutil", "verify", dmg)
-                if credentials and identity and keychain:
-                    sign_dmg(dmg, identity, keychain, credentials)
-            if args.format == "all":
-                mac_package(app, dist / outputs[-1])
-            if args.format in {"all", "app"}:
-                shutil.copytree(app, dist / f"{base}.app")
-            signature = ("Developer ID signed with the hardened runtime"
-                         + (", notarized and stapled" if notarized else ", not notarized")
-                         if credentials else "ad-hoc signed, not notarized")
-        elif system == "Linux":
-            stage_linux(stage / "root", binaries, args.target)
-            run("dpkg-deb", "--root-owner-group", "--build", stage / "root", dist / f"{base}.deb")
-            run("dpkg-deb", "--info", dist / f"{base}.deb")
-            signature = "no operating-system signature"
-        else:
-            app = stage_windows(stage, binaries, args.target, signed=credentials is not None)
-            signtool = thumbprint = None
-            if credentials:
-                signtool = windows_signtool()
-                thumbprint = signing.enter_context(windows_signing_certificate(credentials))
-                executables = [app / "huda.exe", app / "huda-desktop.exe"]
-                run(*signtool_sign(signtool, thumbprint), *executables)
-                verify_windows(signtool, *executables)
-            if args.format in {"all", "zip"}:
-                windows_zip(app, dist / f"{base}-portable.zip")
-            if args.format in {"all", "installer"}:
-                iscc = os.environ.get("HUDA_ISCC") or shutil.which("ISCC.exe")
-                if not iscc:
-                    raise ValueError("Inno Setup 7.1 ISCC.exe is required; set HUDA_ISCC to its full path")
-                command: list[str | Path] = [
-                    iscc, f"/DAppVersion={info['version']}", f"/DAppIdentifier={info['id']}",
-                    f"/DStageDir={app}", f"/DOutputDir={dist}", f"/DOutputName={base}-setup"]
-                if signtool and thumbprint:
-                    # Inno Setup signs Setup and the uninstaller it carries (Huda.iss, SignTool).
-                    command += [f"/Shuda={inno_sign_tool(signtool, thumbprint)}", "/DSignTool=huda"]
-                run(*command, ROOT / "packaging/windows/Huda.iss")
-                if signtool:
-                    verify_windows(signtool, dist / f"{base}-setup.exe")
-            signature = "Authenticode signed" if credentials else "unsigned"
-    if args.sign_from_env and credentials is None and system != "Linux":
-        signature += " (no certificate is set)"
-    # File packages only; each .app includes its own lock and build metadata.
-    lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in sorted(dist.iterdir())
-             if p.is_file() and p.suffix in {".dmg", ".gz", ".deb", ".zip", ".exe"}]
-    # LF on every host so `sha256sum -c` works on files produced by Windows runners.
-    (dist / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    print(f"Created native test packages in {dist}: {signature}. "
-          "Sigstore signatures and install qualification remain separate")
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(summary, "a", encoding="utf-8") as stream:
-            stream.write(f"- `{args.target}`: {signature}\n")
+        package_mac(args.target, binaries, output, args.signing)
+    elif system == "Linux":
+        package_linux(args.target, binaries, output)
+    else:
+        package_windows(args.target, binaries, output, args.step)
+    if args.step in {None, "installer"}:
+        for name in names:
+            print(output / name)
     return 0
 
 
@@ -652,5 +637,8 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        print(f"Packaging failed: {error}", file=sys.stderr)
-        raise SystemExit(2) from error
+        # A command line can hold a password, so a failed command is named without its arguments.
+        reason = f"{Path(error.cmd[0]).name} {error.cmd[1]} failed" \
+            if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) else error
+        print(f"error: {reason}", file=sys.stderr)
+        raise SystemExit(2) from None

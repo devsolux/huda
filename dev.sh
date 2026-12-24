@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Native Apple Silicon development, for a developer's machine only: no workflow or Makefile
 # target calls this file, and it refuses to run in CI. The checks themselves live in the
-# Makefile (`make lint`, `make test`), the same list CI runs; this script adds the pinned native
-# toolchain and the packaging. Compatible with macOS's bundled Bash 3.2.
+# Makefile (`make lint`, `make test`), the ones `make ci` runs on this Mac; this script adds the
+# pinned native toolchain and the packaging. Compatible with macOS's bundled Bash 3.2.
 #
 # It never commits or pushes (that is `make github-push`).
 set -euo pipefail
 ROOT="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "$ROOT"
 TARGET=aarch64-apple-darwin
+PACKAGE=macos-aarch64 # its name in scripts/package_desktop.py and in the release files
 FEATURES=desktop,rest
 COMMAND="${1:-help}"
 [ "$#" -eq 0 ] || shift
@@ -17,10 +18,10 @@ usage() {
 Huda — native macOS Apple Silicon (M1/M2/M3/M4 and later)
 Usage: ./dev.sh <command>
   doctor     Check native arm64 host, Xcode CLI tools, Python, make and pinned Rust.
-  setup      Validate optional .env, fetch crates from Cargo.lock and install the git hooks.
+  setup      Validate optional .env, fetch crates from Cargo.lock and install the pre-commit hook.
   clean      Remove package and test output while keeping target/ directories.
   clean-all  Also remove every target/ in the checkout, Tauri schemas and mobile build output.
-             Run ./dev.sh setup to fetch dependencies and install hooks again.
+             Run ./dev.sh setup to fetch dependencies and install the hook again.
   lock       Explicitly resolve and validate a real Cargo.lock (network required).
   fmt        Format Rust sources using the pinned toolchain (edits source).
   check      Check workflows, formatting, Clippy for all features, sources (make lint).
@@ -36,7 +37,7 @@ No sudo, global installs, profile reset, autostart registration or model downloa
 EOF
 }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
-require_local() { [ -z "${CI:-}" ] || fail 'dev.sh is for local development; CI runs cargo directly.'; }
+require_local() { [ -z "${CI:-}" ] || fail 'dev.sh is for local development; the release runs cargo directly.'; }
 clean_output() {
   if [ -L "$ROOT/${BASH_SOURCE[0]##*/}" ] || [ ! -f Cargo.toml ] || [ ! -f rust-toolchain.toml ]; then
     fail 'Run cleanup using the dev.sh file in the Huda checkout.'
@@ -106,9 +107,9 @@ if [ "$COMMAND" = doctor ]; then
   rustc --version; cargo --version; "$PYTHON" --version
   printf 'Native arm64 prerequisites found. Lockfile: '
   if [ -f Cargo.lock ]; then echo present; else echo 'missing (run ./dev.sh lock explicitly)'; fi
-  # Not needed to build; the git hooks, `make security` and `make github-push` need them.
-  for tool in gh gitleaks pre-commit trivy actionlint zizmor cargo-audit; do
-    command -v "$tool" >/dev/null 2>&1 || echo "Note: $tool is missing; make security, make hooks or make github-push needs it."
+  # Not needed to build; the pre-commit hook and the checks before a release need them.
+  for tool in gh docker shellcheck gitleaks pre-commit trivy actionlint zizmor cargo-audit; do
+    command -v "$tool" >/dev/null 2>&1 || echo "Note: $tool is missing; the hook or make release-check needs it (docs/release.md, Checks)."
   done
   branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo 'detached HEAD')"
   [ "$branch" = main ] || echo "Note: on '$branch'; main is the only branch (AGENTS.md)."
@@ -163,9 +164,9 @@ case "$COMMAND" in
   # A bare executable is named after its file on macOS and has no identifier, so the debug build
   # runs from a development Huda.app with the same name and identifier as the packaged app.
   run) cargo build --locked --target "$TARGET" --features "$FEATURES" --bins
-    app="$("$PYTHON" scripts/package_desktop.py --target "$TARGET" --format dev-app)"
+    app="$("$PYTHON" scripts/package_desktop.py "$PACKAGE" --dev-app)"
     exec "$app/Contents/MacOS/huda-desktop";;
-  bundle) build; "$PYTHON" scripts/package_desktop.py --target "$TARGET" --format app;;
-  dmg) build; "$PYTHON" scripts/package_desktop.py --target "$TARGET" --format all;;
-  all) check; test_project; build; "$PYTHON" scripts/package_desktop.py --target "$TARGET" --format all;;
+  bundle) build; "$PYTHON" scripts/package_desktop.py "$PACKAGE" --app;;
+  dmg) build; "$PYTHON" scripts/package_desktop.py "$PACKAGE";;
+  all) check; test_project; build; "$PYTHON" scripts/package_desktop.py "$PACKAGE";;
 esac

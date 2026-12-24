@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The scheduled dependency audit, on this Mac with launchd instead of a scheduled GitHub
-# workflow (README, Continuous integration). A LaunchAgent runs `make audit` every day; a
+# The scheduled dependency audit, on this Mac with launchd and never as a schedule on GitHub. It
+# exists only if the owner asks for it. A LaunchAgent runs `make audit` every day; a
 # failure posts a macOS notification, and the output goes to ~/Library/Logs/huda-audit.log.
 # A Mac asleep at that hour runs it when it wakes.
 #
@@ -26,7 +26,7 @@ case "${1:-}" in
     hour="${2:-9}"
     [[ "$hour" =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || fail "the hour is 0 to 23, not '$hour'."
     # launchd starts a job with a minimal PATH; the job keeps the one these tools are found on now.
-    for tool in make cargo trivy; do
+    for tool in make cargo trivy gh; do
       command -v "$tool" >/dev/null 2>&1 || fail "$tool is not on PATH."
     done
     cargo audit --version >/dev/null 2>&1 || fail "cargo-audit is required (cargo install cargo-audit --locked)."

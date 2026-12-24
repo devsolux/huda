@@ -1,0 +1,29 @@
+#!/bin/sh
+# The start of Huda's AppImage. Without an argument, or with the login entry's --background, it
+# opens the desktop. Every other argument goes to the command line program, for example
+# `Huda.AppImage mcp stdio`, which is what an AI client's configuration runs.
+here=$(dirname "$(readlink -f "$0")")
+
+# usr/lib has one folder for each library that comes along. Huda uses the system's own library
+# where there is one, because the system's graphics drivers need that newer one in the same
+# program. The loader names each library in LD_PRELOAD that it cannot find or load.
+missing=$(LD_PRELOAD=$(cd "$here/usr/lib" && echo *) /usr/bin/env 2>&1 >/dev/null)
+libraries=
+for folder in "$here"/usr/lib/*; do
+  case $missing in
+    *"'${folder##*/}'"*) libraries=$libraries${libraries:+:}$folder ;;
+  esac
+done
+if [ -n "$libraries" ]; then
+  export LD_LIBRARY_PATH="$libraries${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+# The keyboard library needs the keyboard layouts, which nearly every system has.
+if [ ! -d /usr/share/X11/xkb ]; then
+  export XKB_CONFIG_ROOT="${XKB_CONFIG_ROOT:-$here/usr/share/X11/xkb}"
+fi
+
+case ${1-} in
+  '' | --background) exec "$here/usr/bin/huda-desktop" "$@" ;;
+  *) exec "$here/usr/bin/huda" "$@" ;;
+esac

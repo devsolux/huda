@@ -4,17 +4,15 @@
 
 ## Verification
 
-GitHub Actions runs only for a `v*` release and its dry run, so run the checks locally
-(`make ci` and `make security`, which the pre-push hook of `make hooks` runs) and paste the real
-results.
+GitHub Actions runs only for a release. Run the checks of the part you changed and paste the real
+results; the full checks run once before a release.
 
-- [ ] `make ci` (or the parts below)
-- [ ] `make security`: gitleaks, `cargo audit`, trivy, actionlint and zizmor
+- [ ] The pre-commit hook of `make hooks` passed
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --locked --all-targets --all-features -- -D warnings`
-- [ ] `cargo test --locked`, `--no-default-features` and `--all-features`
-- [ ] `python3 scripts/check_sqlite.py` and `python3 scripts/test_desktop_assets.py`
-- [ ] Platforms actually exercised: <!-- e.g. aarch64-apple-darwin -->
+- [ ] `cargo test --locked` for the changed part: <!-- which tests, which features -->
+- [ ] `make source-checks`, for a change in `scripts/`, `packaging/`, `assets/` or the workflow
+- [ ] Platforms actually exercised: <!-- e.g. macOS on Apple Silicon -->
 
 ## Invariants (see AGENTS.md)
 

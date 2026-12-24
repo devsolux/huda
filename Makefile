@@ -1,14 +1,15 @@
-# Huda · the local CI, security checks and git hooks, and the git and GitHub helpers
-# (AGENTS.md, Git workflow; README, Continuous integration).
+# Huda · the local checks, the release commands and the git and GitHub helpers
+# (AGENTS.md, Checks and releases; docs/release.md).
 #
-# CI runs here, not on GitHub: the only workflow is the release (.github/workflows/release.yml).
-# `main` is the only branch, here and on GitHub. These targets never force push, never rewrite
-# history and never skip a hook. Works with the GNU Make 3.81 that macOS ships.
+# Every check runs here, not on GitHub: the only workflow is the release. The full checks run once
+# before a release (`make release-check`), not for a commit or a push. `main` is the only branch,
+# here and on GitHub. These targets never force push, never rewrite history and never skip a hook.
+# Works with the GNU Make 3.81 that macOS ships.
 #
 #   make help
-#   make hooks                   # once per clone: the pre-commit and pre-push hooks
-#   make ci security
+#   make hooks                   # once per clone: the pre-commit hook
 #   make github-push GITHUB_COMMIT_MSG='<type>: <what changed>'
+#   make release-check           # only for a release, then: make release-tag
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -28,7 +29,8 @@ export GITHUB_COMMIT_MSG
 
 CARGO  ?= cargo
 # The Python of .python-version (the release uses it) when installed, else python3. `make ci`
-# refuses one older than 3.13.
+# refuses one older than 3.13. No script leaves its bytecode in the worktree.
+export PYTHONDONTWRITEBYTECODE := 1
 PYTHON_VERSION := $(shell cut -d. -f1-2 .python-version 2>/dev/null)
 PYTHON ?= $(or $(shell command -v python$(PYTHON_VERSION) 2>/dev/null),python3)
 # Empty builds for the host. ./dev.sh passes aarch64-apple-darwin, so its output and the
@@ -36,51 +38,45 @@ PYTHON ?= $(or $(shell command -v python$(PYTHON_VERSION) 2>/dev/null),python3)
 CARGO_TARGET ?=
 TARGET_FLAG := $(if $(CARGO_TARGET),--target $(CARGO_TARGET))
 
-# What `make ci` passed on: the worktree as a git tree, every file `git add -A` would take. The
-# pre-push hook does not check a tree again that `make ci` already passed on. Use the tree as
-# `$$( $(WORKTREE_TREE) )`: without the spaces, bash reads `$((` as arithmetic.
-CI_STAMP := target/ci-passed-tree
+# The worktree as a git tree: every file `git add -A` would take. Use it as `$$( $(WORKTREE_TREE) )`:
+# without the spaces, bash reads `$$((` as arithmetic.
 WORKTREE_TREE = ( I=$$(mktemp) && trap 'rm -f "$$I"' EXIT && cp "$$(git rev-parse --git-path index)" "$$I" \
 	&& GIT_INDEX_FILE="$$I" git add -A && GIT_INDEX_FILE="$$I" git write-tree )
 
 # The scheduled `make audit` (scripts/audit_schedule.sh): every day at this hour, with launchd.
 AUDIT_HOUR ?= 9
 
-# Actions outside GitHub's own that the workflows use. github-allow-action allows these and
-# nothing else; scripts/test_desktop_assets.py holds the same list for the workflow files.
-ALLOWED_ACTIONS := sigstore/cosign-installer@*
+# Actions outside GitHub's own that the workflow uses. github-allow-action allows these and
+# nothing else; scripts/test_release.py holds the same list for the workflow file.
+ALLOWED_ACTIONS := sigstore/cosign-installer@* Azure/artifact-signing-action@*
 
-# The only stored secrets a workflow may read: the operating-system signing credentials of the
-# release's package job, kept in the `signing` environment (github-signing-env). Empty ones fall
-# back to Sigstore alone. scripts/package_desktop.py and scripts/test_desktop_assets.py hold the
-# same names.
+# The only stored secrets the workflow may read (docs/release.md, Signing), and the variables that
+# go with Azure's. They are in the `signing` environment. The two of cosign are for forks only.
 SIGNING_SECRETS := APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
-	WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD
-
-# Written into the body of every commit github-push makes. Keep in step with ci and security.
-CHECKS_PASSED := ci (lock, native toolchain, workflows, fmt, clippy, check_sqlite, test_desktop_assets, test in three feature sets, secret files), security (gitleaks, cargo audit, trivy, actionlint, zizmor)
-RUN_CHECKS = if ! $(MAKE) --no-print-directory ci security; then echo "error: the checks failed; nothing was committed or pushed"; exit 1; fi
+	APPLE_API_KEY APPLE_API_ISSUER APPLE_API_PRIVATE_KEY \
+	AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET COSIGN_PRIVATE_KEY COSIGN_PASSWORD
+SIGNING_VARIABLES := AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE
 
 # Files that hold secrets by their name. Never staged by github-push (.gitignore lists them too).
 SECRET_FILES := '.env' '.env.*' '*.pem' '*.key' '*.p8' '*.p12' '*.pfx' '*.keystore' '*.jks' ':!.env.example'
 
-.PHONY: help ci check lint source-checks test check-workflows check-secret-files security secrets audit \
-	lint-workflows hooks ci-push act audit-schedule audit-unschedule git-check github-check \
-	github-auth git-init git-main require-repo require-main require-origin github-initial-commit \
-	github-repo-create github-remote-ssh github-verify github-pull github-push github-bootstrap \
-	github-allow-action github-signing-env github-release-env github-workflow
+.PHONY: help ci check lint check-python source-checks test linux build check-workflows check-secret-files security \
+	audit release-check release-tag hooks act audit-schedule audit-unschedule git-check github-check \
+	github-auth git-init git-main require-repo require-main require-origin require-tools \
+	github-initial-commit github-repo-create github-remote-ssh github-verify github-pull github-push \
+	github-bootstrap github-allow-action github-signing-env github-release-env github-workflow
 
 help: ## Show the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-# The checks the release workflow runs on each of the four targets, here on this machine's own:
-# the lock, the pinned native toolchain and a Python of at least 3.13, `make check`, no tracked
-# secret file, and a tree the checks left as they found it. The pre-push hook runs it. A rustc
-# first on PATH that is not rust-toolchain.toml's (a Homebrew one, say) is refused, not used.
-ci: ## Local CI: lock, pinned native toolchain, lint, tests, secret files, tree left unchanged
+# Formatting, linting, every test and a build, on this Mac and on Linux in a container of the same
+# architecture. Clippy and the tests on Windows and on an Intel Mac need other computers; the release
+# runs them (docs/release.md). A rustc first on PATH that is not rust-toolchain.toml's (a Homebrew
+# one, say) is refused, not used.
+ci: ## All tests, lints and a build, on macOS and on Linux. Before a release, or when asked for
+	@$(MAKE) --no-print-directory require-tools TOOLS="git docker shellcheck"
 	@$(STRICT); \
 	BEFORE=$$( $(WORKTREE_TREE) ); \
-	rm -f $(CI_STAMP); \
 	PINNED=$$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$$/\1/p' rust-toolchain.toml); \
 	RELEASE=$$($${RUSTC:-rustc} -vV | sed -n 's/^release: //p'); \
 	if [ -z "$$PINNED" ] || [ "$$RELEASE" != "$$PINNED" ]; then \
@@ -90,46 +86,49 @@ ci: ## Local CI: lock, pinned native toolchain, lint, tests, secret files, tree 
 	$(PYTHON) -c 'import sys; sys.exit(sys.version_info < (3, 13))' || { \
 		echo "error: $(PYTHON) is older than Python 3.13; install the one in .python-version"; exit 1; }; \
 	$(CARGO) fetch --locked; \
-	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) scripts/check_native_host.py "$(if $(CARGO_TARGET),$(CARGO_TARGET),$$(rustc -vV | sed -n 's/^host: //p'))"; \
-	$(MAKE) --no-print-directory check check-secret-files; \
-	if command -v desktop-file-validate >/dev/null 2>&1; then \
-		desktop-file-validate packaging/linux/com.devsolux.huda.desktop; \
-	else \
-		echo "skipped: desktop-file-validate is not installed; the release checks the desktop entry on Linux"; \
-	fi; \
+	$(PYTHON) scripts/check_native_host.py "$(if $(CARGO_TARGET),$(CARGO_TARGET),$$(rustc -vV | sed -n 's/^host: //p'))"; \
+	$(MAKE) --no-print-directory check-secret-files lint test linux build; \
 	AFTER=$$( $(WORKTREE_TREE) ); \
 	if [ "$$BEFORE" != "$$AFTER" ]; then \
 		echo "error: the worktree changed while the checks ran (a check wrote a file, or a file was edited):"; \
 		git status --short; exit 1; \
 	fi; \
-	mkdir -p target; echo "$$BEFORE" > $(CI_STAMP); \
 	echo "make ci passed on tree $$BEFORE"
 
-check: lint test ## Lint and the tests: the core of `make ci`
+check: lint test ## Lint and the tests on this computer (./dev.sh check and test)
 
 # `--locked`: a check never rewrites Cargo.lock.
-lint: check-workflows source-checks ## Workflows, formatting, strict Clippy, source and SQLite checks
+lint: check-workflows source-checks ## Workflow, formatting, strict Clippy, shell scripts, source checks
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --locked $(TARGET_FLAG) --all-targets --all-features -- -D warnings
+	shellcheck dev.sh scripts/*.sh packaging/linux/prerequisites.sh packaging/linux/AppRun
 
-# Stdlib only and seconds long; the pre-commit hook runs them too.
-source-checks: ## The SQL-engine, icon, packaging and workflow checks of scripts/
-	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) scripts/check_sqlite.py
-	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) scripts/test_desktop_assets.py
+check-python: ## Every Python file compiles with the Python the release uses
+	@$(PYTHON) -c "import sys; [compile(open(name, 'rb').read(), name, 'exec') for name in sys.argv[1:]]" $$(git ls-files -co --exclude-standard -- '*.py')
+
+# Standard library only.
+source-checks: ## The SQL-engine, icon, packaging, workflow and release script tests of scripts/
+	$(PYTHON) scripts/check_sqlite.py
+	$(PYTHON) scripts/test_desktop_assets.py
+	$(PYTHON) scripts/test_release.py
 
 test: ## Default, headless and all-feature Rust tests
 	$(CARGO) test --locked $(TARGET_FLAG)
 	$(CARGO) test --locked $(TARGET_FLAG) --no-default-features
 	$(CARGO) test --locked $(TARGET_FLAG) --all-features
 
-# A workflow reads no stored secret but the signing credentials of SIGNING_SECRETS, each by its
-# name: never `secrets[...]`, `toJSON(secrets)` or `secrets: inherit`, and the setup action none.
-# test_desktop_assets.py checks that only the release's package steps read their values. Every
-# action is pinned to a full commit.
-check-workflows: ## Workflows read only the signing secrets and pin every action to a commit
+linux: ## The same checks on Linux, in a container of this computer's architecture (Docker)
+	scripts/linux.sh check
+
+build: ## The release build of the desktop and its helper
+	$(CARGO) build --locked --release $(TARGET_FLAG) --features desktop,rest --bins
+
+# A workflow reads no stored secret but those of SIGNING_SECRETS, each by its name: never
+# `secrets[...]`, `toJSON(secrets)` or `secrets: inherit`. scripts/test_release.py checks which step
+# reads which. Every action is pinned to a full commit.
+check-workflows: ## The workflow reads only the signing secrets and pins every action to a commit
 	@$(STRICT); \
-	FILES=$$(find .github/workflows .github/actions -type f \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null || true); \
-	if [ -z "$$FILES" ]; then echo "error: no workflow found in .github/workflows"; exit 1; fi; \
+	FILES=$$(find .github/workflows -type f); \
 	CODE=$$(sed -E 's/(^|[[:space:]])#.*$$//' $$FILES); \
 	if grep -nE 'secrets([^.[:alnum:]_]|$$)' <<<"$$CODE"; then \
 		echo "error: a workflow reads secrets other than one by its name"; exit 1; \
@@ -140,13 +139,10 @@ check-workflows: ## Workflows read only the signing secrets and pin every action
 			*) echo "error: a workflow reads the stored secret $$NAME; only SIGNING_SECRETS are allowed"; exit 1;; \
 		esac; \
 	done; \
-	if grep -rnE 'secrets\.' .github/actions; then \
-		echo "error: the setup action reads a stored secret"; exit 1; \
-	fi; \
-	if grep -nE '^[[:space:]]*(- )?uses:' $$FILES | grep -vE 'uses: *(\./|[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$$))'; then \
+	if grep -nE '^[[:space:]]*(- )?uses:' $$FILES | grep -vE 'uses: *[^@[:space:]]+@[0-9a-f]{40} # v[0-9.]+$$'; then \
 		echo "error: pin every action to a full commit (uses: owner/name@<40 hex> # vX.Y.Z)"; exit 1; \
 	fi; \
-	echo "workflows: only the signing secrets, every action pinned"
+	echo "workflow: only the signing secrets, every action pinned"
 
 check-secret-files: ## No file that holds a secret by its name is tracked or staged
 	@FILES=$$(git ls-files -- $(SECRET_FILES)); \
@@ -155,64 +151,61 @@ check-secret-files: ## No file that holds a secret by its name is tracked or sta
 	fi; \
 	echo "secret files: none tracked"
 
-# Secret scanning, known vulnerabilities and workflow linting, all on this machine. The pre-push
-# hook runs it; `make -k security` reports every failing part instead of stopping at the first.
-security: secrets audit lint-workflows ## gitleaks over the history, make audit, actionlint and zizmor
+# A missing tool stops the command. It is never a skipped check.
+TOOLS ?=
+require-tools:
+	@for TOOL in $(TOOLS); do \
+		command -v $$TOOL >/dev/null 2>&1 || { echo "error: $$TOOL is missing (docs/release.md, Checks, says how to install it)"; exit 1; }; \
+	done
 
-secrets: ## gitleaks over the whole git history
-	@command -v gitleaks >/dev/null 2>&1 || { echo "error: gitleaks is required (brew install gitleaks)"; exit 1; }
-	gitleaks git --redact --no-banner --verbose .
+# `make -k security` reports every failing part instead of stopping at the first. zizmor asks GitHub
+# about the pinned actions as well when GH_TOKEN is set.
+security: ## Secrets in the history, vulnerabilities, misconfiguration and the workflow. When asked for
+	@$(MAKE) --no-print-directory require-tools TOOLS="gitleaks trivy actionlint shellcheck zizmor"
+	gitleaks git --redact --no-banner .
+	trivy fs --quiet --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --skip-dirs target --skip-dirs dist .
+	actionlint
+	zizmor --no-progress .github/workflows
 
 # RustSec through cargo-audit is the authority for Rust advisories, and trivy is a second database.
-# Both fail on a known vulnerability; cargo-audit's unmaintained and yanked warnings are printed.
-audit: ## Known vulnerabilities in Cargo.lock: cargo audit (RustSec) and trivy
-	@$(CARGO) audit --version >/dev/null 2>&1 || { echo "error: cargo-audit is required (cargo install cargo-audit --locked)"; exit 1; }
-	@command -v trivy >/dev/null 2>&1 || { echo "error: trivy is required (brew install trivy)"; exit 1; }
+# Both fail on a known vulnerability of any severity; cargo-audit prints unmaintained and yanked
+# crates. Newer versions are only reported.
+audit: ## Known advisories in Cargo.lock; outdated crates, actions and tools. When asked for
+	@$(MAKE) --no-print-directory require-tools TOOLS="cargo-audit trivy gh"
 	$(CARGO) audit
 	trivy fs --quiet --scanners vuln --skip-dirs target --skip-dirs dist --exit-code 1 .
+	$(CARGO) update --dry-run --verbose
+	$(PYTHON) scripts/outdated.py
 
-# zizmor reads .github/zizmor.yml. Its online audits run when GH_TOKEN is set.
-lint-workflows: ## actionlint and zizmor on the release workflow and the setup action
-	@command -v actionlint >/dev/null 2>&1 || { echo "error: actionlint is required (brew install actionlint)"; exit 1; }
-	@command -v zizmor >/dev/null 2>&1 || { echo "error: zizmor is required (brew install zizmor)"; exit 1; }
-	actionlint
-	zizmor --no-progress $(if $(GH_TOKEN),,--offline) .github
-
-# .pre-commit-config.yaml: fast checks and gitleaks on each commit, `make ci-push` and
-# `make security` on each push. Never bypassed with --no-verify.
-hooks: require-repo ## Install the git hooks: pre-commit (fast checks, gitleaks) and pre-push (ci, security)
-	@command -v pre-commit >/dev/null 2>&1 || { echo "error: pre-commit is required (brew install pre-commit)"; exit 1; }
-	pre-commit install
-
-# The pre-push hook. The commit pushed must pass `make ci`. A tree it already passed on (as after
-# `make github-push`) is not checked again; otherwise the worktree must be the pushed commit, so
-# the checks see what is pushed.
-ci-push: require-repo
+# Every check, once, for the commit that gets the tag. What needs no build is refused first. The
+# result is one line in the Git folder, which release-tag compares with the commit.
+release-check: require-main ## Only for a release: version, changelog, ci, security and audit for this commit
 	@$(STRICT); \
-	REF="$${PRE_COMMIT_TO_REF:-HEAD}"; \
-	TREE=$$(git rev-parse "$$REF^{tree}"); \
-	if [ -f $(CI_STAMP) ] && [ "$$(cat $(CI_STAMP))" = "$$TREE" ]; then \
-		echo "make ci already passed on this tree ($$TREE)"; exit 0; \
-	fi; \
-	if [ "$$(git rev-parse "$$REF^{commit}")" != "$$(git rev-parse HEAD)" ] || [ "$$( $(WORKTREE_TREE) )" != "$$TREE" ]; then \
-		echo "error: the worktree is not the commit being pushed ($$REF). Commit or stash the changes, or check out that commit, and push again."; \
-		exit 1; \
-	fi; \
-	$(MAKE) --no-print-directory ci
+	COMMIT=$$(git rev-parse HEAD); \
+	$(PYTHON) scripts/release.py start; \
+	$(MAKE) --no-print-directory ci security audit; \
+	$(PYTHON) scripts/release.py passed "$$COMMIT"
 
-# The release workflow's preflight job in Docker as linux/amd64, as on GitHub's runner, on the
-# worktree as it is. The other jobs need macOS and Windows runners or GitHub's OIDC token and run
-# only on GitHub. The runner is Docker's official Node image (git, GNU make, Python 3, Node);
-# uploaded artifacts go to target/act-artifacts. With Docker Desktop on macOS, act's artifact
-# server cannot be reached from the container, so the job's last step (upload-artifact) fails
-# there; the steps before it are the check. `--rm` removes the job's container after a failure.
-ACT_IMAGE ?= node:24-trixie
-act: ## Run the release preflight job locally with act (Docker, linux/amd64)
-	@command -v act >/dev/null 2>&1 || { echo "error: act is required (brew install act)"; exit 1; }
-	@docker info >/dev/null 2>&1 || { echo "error: Docker is not running"; exit 1; }
-	act workflow_dispatch -W .github/workflows/release.yml -j preflight \
-		--container-architecture linux/amd64 -P ubuntu-24.04=$(ACT_IMAGE) \
-		--artifact-server-path target/act-artifacts --rm
+release-tag: require-main require-origin ## Only for a release: the tag for the commit release-check passed on
+	@$(PYTHON) scripts/release.py tag
+
+# .pre-commit-config.yaml: format, lint and secrets of the changed files, in seconds. There is no
+# pre-push hook; one that an earlier version of this repository installed is removed. pre-commit
+# removes only its own hook, never one of Git LFS.
+hooks: require-repo ## Install the pre-commit hook (once per clone)
+	@$(MAKE) --no-print-directory require-tools TOOLS="pre-commit gitleaks shellcheck actionlint zizmor"
+	pre-commit install --hook-type pre-commit
+	pre-commit uninstall --hook-type pre-push
+
+# The workflow's first job in Docker as linux/amd64, as on GitHub's runner, on the committed
+# files. Only for trying a changed workflow: the other jobs need macOS and Windows runners or
+# GitHub's identity token. No secret is ever given to it. Uploaded artifacts go to
+# target/act-artifacts.
+ACT_IMAGE ?= catthehacker/ubuntu:act-24.04
+act: ## Try the workflow's prepare job locally with act (Docker, linux/amd64)
+	@$(MAKE) --no-print-directory require-tools TOOLS="act docker"
+	act workflow_dispatch -W .github/workflows/release.yml -j prepare \
+		--container-architecture linux/amd64 -P ubuntu-24.04=$(ACT_IMAGE) --rm
 
 # A scheduled audit runs here, never as a scheduled workflow: launchd runs `make audit` daily and
 # posts a notification when it fails. Logs: ~/Library/Logs/huda-audit.log.
@@ -341,29 +334,26 @@ github-pull: require-main require-origin ## Bring origin/main into main (fast-fo
 		echo "Fast-forwarded main to $$REMOTE."; \
 	else \
 		git merge --no-edit refs/remotes/origin/main; \
-		echo "Merged origin/main into main. Run the checks before pushing."; \
+		echo "Merged origin/main into main."; \
 	fi
 
-# Runs `make ci` and `make security`, commits everything that changed as ONE commit, and pushes
-# main. For work that is more than one logical change, commit each part by hand first; this then
-# only pushes.
+# Commits everything that changed as ONE commit, and pushes main. It starts no check but the hook:
+# the full checks belong to a release (`make release-check`). For work that is more than one logical
+# change, commit each part by hand first; this then only pushes.
 # - Refuses on any branch but main, and without a `<type>: <what changed>` message when there
 #   is something to commit.
 # - Refuses files that hold secrets by their name, and scans what is staged with gitleaks.
-# - Hooks run. Nothing is skipped; the pre-push hook finds the tree `make ci` passed on here and
-#   does not run the tests a second time.
-# - A rejected push is integrated with a fast-forward or a normal merge, checked again and
-#   pushed again. It is never forced.
-github-push: github-check require-main require-origin ## Check, commit and push main: GITHUB_COMMIT_MSG='<type>: <what changed>'
+# - A rejected push is integrated with a fast-forward or a normal merge and pushed again. It is
+#   never forced.
+github-push: github-check require-main require-origin ## Commit and push main: GITHUB_COMMIT_MSG='<type>: <what changed>'
 	@if [ -n "$$(git status --porcelain)" ]; then \
 		PATTERN='^[a-z][a-z0-9]*(\([a-z0-9/_-]+\))?: [^[:space:]].*$$'; \
 		if ! [[ "$$GITHUB_COMMIT_MSG" =~ $$PATTERN ]]; then \
 			echo "error: there are changes to commit. Usage: make github-push GITHUB_COMMIT_MSG='<type>: <what changed>'"; \
 			exit 1; \
 		fi; \
-		command -v gitleaks >/dev/null 2>&1 || { echo "error: gitleaks is required to commit (https://github.com/gitleaks/gitleaks)"; exit 1; }; \
+		$(MAKE) --no-print-directory require-tools TOOLS=gitleaks; \
 	fi
-	@$(STRICT); $(RUN_CHECKS)
 	@$(STRICT); \
 	if [ -n "$$(git status --porcelain)" ]; then \
 		git add -A; \
@@ -373,12 +363,12 @@ github-push: github-check require-main require-origin ## Check, commit and push 
 			echo "error: refusing to commit files that hold secrets:"; echo "$$SECRETS" | sed 's/^/  /'; \
 			exit 1; \
 		fi; \
-		if ! gitleaks git --pre-commit --staged --redact --no-banner; then \
+		if ! gitleaks git --pre-commit --staged --redact --no-banner .; then \
 			git reset --quiet; \
 			echo "error: gitleaks found a secret in the staged changes; nothing was committed"; \
 			exit 1; \
 		fi; \
-		git commit -m "$$GITHUB_COMMIT_MSG" -m "Checks passed: $(CHECKS_PASSED)"; \
+		git commit -m "$$GITHUB_COMMIT_MSG"; \
 	else \
 		echo "Nothing to commit."; \
 	fi
@@ -393,7 +383,6 @@ github-push: github-check require-main require-origin ## Check, commit and push 
 	else \
 		git merge --no-edit refs/remotes/origin/main; \
 	fi; \
-	$(RUN_CHECKS); \
 	git push -u origin main
 
 # Sequential on purpose (safe with make -j): init, main, first commit, create on GitHub, verify.
@@ -420,11 +409,10 @@ github-allow-action: github-check ## Repo settings: allow only the actions the w
 		-f default_workflow_permissions=read -F can_approve_pull_request_reviews=false; \
 	echo "Actions on $(GITHUB_FULL): GitHub's own and $(ALLOWED_ACTIONS); read-only job token."
 
-# The `signing` environment holds the operating-system signing credentials of the release's
-# package job (docs/desktop-build.md, Operating-system signing). Only `main` and tags `v*` may
-# deploy to it, so a run from any other branch or tag gets none of its secrets. A person sets
-# the secrets (gh secret set <NAME> --env signing); a platform whose secrets are all unset falls
-# back to Sigstore alone. Creates the environment or adds the missing rules; never removes one.
+# The `signing` environment holds the secrets and variables that sign a release (docs/release.md,
+# Signing). Only `main`, for a dry run, and tags `v*` may use it, so a run from any other branch or
+# tag gets none of them. A person sets them. Creates the environment or adds the missing rules;
+# never removes one.
 github-signing-env: github-check ## Repo settings: the `signing` environment, deployable only from main and tags v*
 	@$(STRICT); \
 	gh api -X PUT "repos/$(GITHUB_FULL)/environments/signing" \
@@ -439,8 +427,9 @@ github-signing-env: github-check ## Repo settings: the `signing` environment, de
 		fi; \
 	done; \
 	echo "Environment signing on $(GITHUB_FULL): deployable only from main and tags v*."; \
-	echo "Its secrets: $(strip $(SIGNING_SECRETS))"; \
-	echo "Set one with: gh secret set <NAME> --env signing --repo $(GITHUB_FULL)"
+	echo "Its secrets: $(filter-out COSIGN_%,$(strip $(SIGNING_SECRETS)))"; \
+	echo "Its variables: $(SIGNING_VARIABLES)"; \
+	echo "Set one with: gh secret set <NAME> --env signing --repo $(GITHUB_FULL), or gh variable set"
 
 # The `release` environment guards the publish job of release.yml: only tags `v*` may deploy to
 # it, and RELEASE_REVIEWER (by default the account gh is signed in with) must approve each
@@ -468,15 +457,14 @@ github-release-env: github-check ## Repo settings: the `release` environment, ta
 	fi; \
 	echo "Environment release on $(GITHUB_FULL): only tags v* deploy to it, and $$REVIEWER approves each release."
 
-# The release workflow started by hand is a dry run: it checks, builds, packages and signs the
-# four targets and publishes nothing (only a pushed tag v<version> publishes). It uses GitHub
-# Actions minutes, so start it before a release, not for every change; `make ci` is the check of
-# a change. It checks the commit that is on GitHub's main, so this refuses until main is pushed.
-github-workflow: github-check require-main require-origin ## Release dry run on GitHub for main: checks, builds and signs four targets
+# The release workflow started by hand is a dry run: it builds, signs and checks all six targets and
+# publishes nothing. It uses GitHub Actions minutes, so it starts only when the owner asks for it. It
+# builds the commit that is on GitHub's main, so this refuses until main is pushed.
+github-workflow: github-check require-main require-origin ## Dry run of the release on GitHub for main. Uses minutes: only when asked for
 	@$(STRICT); \
 	git fetch --quiet origin main; \
 	if [ "$$(git rev-parse HEAD)" != "$$(git rev-parse refs/remotes/origin/main)" ]; then \
-		echo "error: main and origin/main differ; the workflow would not check this commit. Run: make github-push"; \
+		echo "error: main and origin/main differ; the workflow would not build this commit. Run: make github-push"; \
 		exit 1; \
 	fi; \
 	gh workflow run release.yml --repo "$(GITHUB_FULL)" --ref main; \

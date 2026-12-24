@@ -49,25 +49,32 @@ the same ownership, mode, symlink and hard-link checks as every managed file; th
 empty and carries no instruction, so a planted marker can at most raise the window. A
 malformed IPC envelope is answered with a redacted error and never dispatched.
 
-Workflow permissions are read-only and actions use immutable commit pins. No workflow
-runs on pull requests. The only stored secrets any workflow reads are the optional
-operating-system signing credentials (Developer ID, notarization, Authenticode), listed by
-name in the Makefile and enforced by `make check-workflows`. They live in the `signing`
-environment, which only `main` and tags `v*` may use. The `preflight` job sees whether each of
-Apple's is set. The values reach only the macOS and Windows packaging steps of the `package`
-job: after every check and build, on a fresh runner where no dependency's build script has run,
-without write permissions, and only as environment variables of that step. The packaging script keeps them in a temporary keychain, certificate
-store entry or file that it removes afterwards, and its errors never print them. When they are
-empty the packages fall back to an ad-hoc signature or none. Only the keyless signing job
-receives `id-token: write`; it runs after every gate, checks out no code, signs only files
-listed in verified checksums and verifies each Sigstore bundle against this workflow's
-identity. A Sigstore bundle proves workflow/ref/commit provenance, not package safety. Only
-the final publish job receives `contents: write`; it runs after signing, only for a tag
-`v<version>` pushed on `main` and behind the `release` environment (tags `v*` only, a person
-approves each release: `make github-release-env`), checks out no code, and
-publishes already-built packages and bundles without deleting or replacing a release. The
-read-only job token authenticates only the Inno Setup release-metadata lookup and is removed
-from the environment before that installer runs. Inno Setup is downloaded only
-inside a disposable Windows packaging runner and checked against its release asset digest plus
-Authenticode publisher. Native test packages are unsigned or ad-hoc signed and not notarized
-unless the signing credentials are set; no package is release certified. Dependency/native-license and binary dependency review remain mandatory.
+Workflow permissions are read-only and actions use immutable commit pins. The only workflow
+starts for a pushed tag `v*` or by hand, never for a branch push, a pull request or a schedule, so
+code from outside never runs near a secret. The only stored secrets it may read are the optional
+signing credentials (Developer ID, notarization, Azure Artifact Signing, a fork's own cosign key),
+listed by name in the Makefile and enforced by `make check-workflows`. All but the fork's live in
+the `signing` environment, which only `main` and tags `v*` may use. The `prepare` job sees whether each of them
+is set. The values reach only the step of the `build` job that signs with them, as environment
+variables or as inputs of Azure's action, after everything was compiled. They do so on the runner
+that compiled Huda: a dependency's build script that ran there before could have changed that
+runner, so review of the lock and pinned crates is part of this boundary. The packaging script
+keeps the certificate in a temporary keychain with a random password and Apple's API key in a
+private file, a step that always runs deletes both, and errors name a command without its
+arguments. notarytool accepts the app-specific password only as an argument, which other
+processes on that single-use runner could see during the upload. A value that is set but does not
+work stops the release instead of leading to a weaker signature.
+
+Only the `sign` job receives `id-token: write`; it runs after every check, checks out no code,
+signs only files that `SHA256SUMS` lists and verifies each Sigstore bundle against this workflow's
+identity. A Sigstore bundle proves workflow/ref/commit provenance, not package safety. Only the
+`publish` job receives `contents: write`; it runs after signing, only for a pushed tag and behind
+the `release` environment (tags `v*` only, a person approves each release:
+`make github-release-env`), checks out no code, and publishes the finished files in one step
+without changing a published release. The read-only job token authenticates only the lookup of
+published releases. Every tool that a build downloads is pinned by version and SHA-256; Inno Setup
+is also checked for its Authenticode publisher. On Windows and Linux the operating system does not
+prove where Huda comes from unless Azure's values are set, so the Sigstore bundle is the proof.
+Local packages are unsigned or ad-hoc signed and not notarized, as are released ones unless the
+signing credentials are set; no package is release certified. Dependency/native-license and binary
+dependency review remain mandatory.
