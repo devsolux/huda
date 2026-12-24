@@ -6,7 +6,6 @@ new temporary directory. They test layout/identity/architecture rejection, never
 claim these fixtures are compiled programs or real installable release artifacts.
 """
 
-import base64
 import hashlib
 import json
 import os
@@ -17,8 +16,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 import package_desktop as package
@@ -132,7 +133,13 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertEqual(listed.replace("\\\n", " ").split(), list(package.SIGNING_VARIABLES))
         code = re.sub(r"(?m)(^|\s)#.*$", "", release)
         self.assertNotRegex(code, r"secrets(?![.\w])")
-        read = re.findall(r"secrets\.(\w+)", code)
+        # The first job sees whether each of Apple's is set, never a value.
+        preflight = job("preflight")
+        flags = re.findall(r"HAS_(\w+): \$\{\{ secrets\.(\w+) != '' && 1 \|\| 0 \}\}\n", preflight)
+        apple_names = sorted((*package.MAC_CERTIFICATE, *package.MAC_APPLE_ID))
+        self.assertEqual(sorted(flags), [(name, name) for name in apple_names])
+        self.assertEqual(len(re.findall(r"secrets\.", preflight)), len(flags))
+        read = re.findall(r"secrets\.(\w+)", code.replace(re.sub(r"(?m)(^|\s)#.*$", "", preflight), ""))
         self.assertEqual(sorted(read), sorted(package.SIGNING_VARIABLES))
         # They reach only the package job's macOS and Windows packaging steps, never a job's
         # environment, the build job where dependencies' build scripts run, or another platform.
@@ -140,7 +147,7 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"secrets\.", packaging)), len(read))
         self.assertNotIn("secrets.", packaging.split("\n    steps:\n", 1)[0])
         self.assertIn("environment: signing", packaging)
-        self.assertEqual(re.findall(r"\n    environment: (\w+)\n", release), ["signing", "release"])
+        self.assertEqual(re.findall(r"\n    environment: (\w+)", release), ["signing", "signing", "release"])
         self.assertIn("needs: [preflight, checks, build]", packaging)
         self.assertNotIn("permissions", packaging)
         self.assertNotIn("./.github/actions", packaging)
@@ -167,6 +174,7 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertNotIn("environment:", build)
         self.assertIn("-binaries\n", packaging)
         self.assertIn("-unqualified\n", packaging)
+        self.assertIn("*.app.tar.gz\n", packaging)
 
         # The release runs the checks of `make ci` on each native target, on the same commit,
         # before anything is signed, with nothing more than read access.
@@ -199,6 +207,7 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertIn("cosign verify-blob", sign)
         self.assertIn("--certificate-identity", sign)
         self.assertIn("--certificate-oidc-issuer", sign)
+        self.assertIn("packages=(*/*.app.tar.gz ", sign)
         # Only the final publish job may write, only for a pushed tag, without checking out
         # code and without deleting or replacing a release or an asset.
         self.assertEqual(release.count("contents: write"), 1)
@@ -210,6 +219,7 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertNotIn("secrets", publish)
         self.assertIn("environment: release", publish)
         self.assertIn(".sigstore.json", publish)
+        self.assertIn("packages=(*.app.tar.gz ", publish)
         self.assertNotIn("actions/checkout", publish)
         self.assertNotIn("./.github/actions", publish)
         self.assertNotIn("--clobber", release)
@@ -247,9 +257,10 @@ class SigningTests(unittest.TestCase):
     """The operating-system signing credentials and the fallback when they are empty. Nothing here
     signs: the native tools and real credentials exist only on the release's runners."""
 
-    API_KEY = {"APPLE_CERTIFICATE": "cert", "APPLE_CERTIFICATE_PASSWORD": "password",
-               "APPLE_API_PRIVATE_KEY": "key", "APPLE_API_KEY_ID": "KEY123", "APPLE_API_ISSUER": "issuer"}
-    IDENTITY = "Developer ID Application: DevSolux (ABCDE12345)"
+    CERTIFICATE = {"APPLE_CERTIFICATE": "cert", "APPLE_CERTIFICATE_PASSWORD": "password"}
+    APPLE_ID = {"APPLE_ID": "someone@example.com", "APPLE_PASSWORD": "abcd-efgh-ijkl-mnop",
+                "APPLE_TEAM_ID": package.MAC_TEAM}
+    IDENTITY = f"Developer ID Application: DevSolux ({package.MAC_TEAM})"
     SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 
     def test_empty_credentials_fall_back(self):
@@ -258,69 +269,73 @@ class SigningTests(unittest.TestCase):
             for empty in ("", " \n"):
                 environ = {name: empty for name in package.SIGNING_VARIABLES}
                 self.assertIsNone(package.signing_credentials(system, environ))
+        # Apple notarizes only an app signed with the certificate: the Apple ID alone goes unused.
+        self.assertIsNone(package.signing_credentials("Darwin", self.APPLE_ID))
         # Linux packages have no operating-system signature, whatever is set.
-        self.assertIsNone(package.signing_credentials("Linux", self.API_KEY))
+        self.assertIsNone(package.signing_credentials("Linux", {**self.CERTIFICATE, **self.APPLE_ID}))
 
     def test_partly_set_credentials_are_refused(self):
         for system, environ, missing in (
             ("Darwin", {"APPLE_CERTIFICATE": "cert"}, "APPLE_CERTIFICATE_PASSWORD"),
-            ("Darwin", {**self.API_KEY, "APPLE_API_ISSUER": " "}, "APPLE_API_ISSUER"),
-            ("Darwin", {**self.API_KEY, "APPLE_ID": "someone@example.com"}, "APPLE_TEAM_ID"),
+            ("Darwin", {"APPLE_CERTIFICATE_PASSWORD": "password", **self.APPLE_ID}, "APPLE_CERTIFICATE"),
+            ("Darwin", {**self.CERTIFICATE, **self.APPLE_ID, "APPLE_PASSWORD": " "}, "APPLE_PASSWORD"),
+            ("Darwin", {**self.CERTIFICATE, "APPLE_ID": "someone@example.com"}, "APPLE_TEAM_ID"),
+            ("Darwin", {"APPLE_ID": "someone@example.com"}, "APPLE_TEAM_ID"),
             ("Windows", {"WINDOWS_CERTIFICATE_PASSWORD": "password"}, "WINDOWS_CERTIFICATE"),
         ):
             with self.subTest(environ=sorted(environ)), self.assertRaisesRegex(ValueError, missing):
                 package.signing_credentials(system, environ)
-        # Notarization without the certificate, and a certificate that could not be notarized.
-        without_certificate = {name: value for name, value in self.API_KEY.items()
-                               if not name.startswith("APPLE_CERTIFICATE")}
-        with self.assertRaisesRegex(ValueError, "needs the Developer ID certificate"):
-            package.signing_credentials("Darwin", without_certificate)
-        with self.assertRaisesRegex(ValueError, "needs the Developer ID certificate"):
-            package.signing_credentials("Darwin", {"APPLE_SIGNING_IDENTITY": self.IDENTITY})
-        with self.assertRaisesRegex(ValueError, "not notarized"):
-            package.signing_credentials("Darwin", {"APPLE_CERTIFICATE": "c", "APPLE_CERTIFICATE_PASSWORD": "p"})
 
     def test_complete_credentials_are_this_platforms_only(self):
-        credentials = package.signing_credentials("Darwin", {
-            **self.API_KEY, "APPLE_SIGNING_IDENTITY": f" {self.IDENTITY}\n", "WINDOWS_CERTIFICATE": "pfx"})
-        self.assertEqual(set(credentials), {*package.MAC_CERTIFICATE, package.MAC_IDENTITY, *package.MAC_API_KEY})
-        self.assertEqual(credentials["APPLE_SIGNING_IDENTITY"], self.IDENTITY)
-        apple_id = package.signing_credentials("Darwin", {
-            "APPLE_CERTIFICATE": "cert\n", "APPLE_CERTIFICATE_PASSWORD": " pass word ",
-            "APPLE_ID": "someone@example.com", "APPLE_APP_SPECIFIC_PASSWORD": "abcd-efgh-ijkl-mnop",
-            "APPLE_TEAM_ID": "ABCDE12345"})
-        self.assertEqual(apple_id["APPLE_CERTIFICATE"], "cert")
-        self.assertEqual(apple_id["APPLE_CERTIFICATE_PASSWORD"], " pass word ")  # byte for byte
-        self.assertEqual(apple_id["APPLE_SIGNING_IDENTITY"], "")  # found in the keychain instead
-        self.assertNotIn("APPLE_API_PRIVATE_KEY", apple_id)
+        # The certificate signs on its own; the Apple ID is there only when it can notarize.
+        certificate = package.signing_credentials("Darwin", {
+            "APPLE_CERTIFICATE": "cert\n", "APPLE_CERTIFICATE_PASSWORD": " pass word ", "WINDOWS_CERTIFICATE": "pfx"})
+        self.assertEqual(certificate, {"APPLE_CERTIFICATE": "cert",
+                                       "APPLE_CERTIFICATE_PASSWORD": " pass word "})  # byte for byte
+        self.assertEqual(package.signing_credentials("Darwin", {**self.CERTIFICATE, **self.APPLE_ID}),
+                         {**self.CERTIFICATE, **self.APPLE_ID})
         windows = package.signing_credentials("Windows", {
-            **self.API_KEY, "WINDOWS_CERTIFICATE": "pfx\n", "WINDOWS_CERTIFICATE_PASSWORD": "password"})
+            **self.CERTIFICATE, "WINDOWS_CERTIFICATE": "pfx\n", "WINDOWS_CERTIFICATE_PASSWORD": "password"})
         self.assertEqual(windows, {"WINDOWS_CERTIFICATE": "pfx", "WINDOWS_CERTIFICATE_PASSWORD": "password"})
 
     def test_the_developer_id_identity_is_found_in_the_keychain(self):
         listing = (f'  1) {self.SHA1} "{self.IDENTITY}"\n'
                    '     1 valid identities found\n')
         self.assertEqual(package.developer_id_identity(listing), self.SHA1)
-        self.assertEqual(package.developer_id_identity(listing, self.IDENTITY), self.SHA1)
-        self.assertEqual(package.developer_id_identity(listing, self.SHA1.lower()), self.SHA1)
         two = listing.replace("     1 valid identities found",
-                              '  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 "Developer ID Application: Other (Z)"\n'
+                              f'  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 "{self.IDENTITY}"\n'
                               "     2 valid identities found")
-        self.assertEqual(package.developer_id_identity(two, self.IDENTITY), self.SHA1)
-        for listing, requested in ((two, ""), (listing, "Developer ID Application: Other (Z)"),
-                                   ("     0 valid identities found\n", ""),
-                                   (f'  1) {self.SHA1} "Apple Development: DevSolux (ABCDE12345)"\n', "")):
-            with self.subTest(requested=requested), self.assertRaisesRegex(ValueError, "exactly one"):
-                package.developer_id_identity(listing, requested)
+        for refused, reason in ((two, "exactly one"), ("     0 valid identities found\n", "exactly one"),
+                                (f'  1) {self.SHA1} "Apple Development: DevSolux ({package.MAC_TEAM})"\n', "exactly one"),
+                                (listing.replace(package.MAC_TEAM, "ABCDE12345"), "another team")):
+            with self.subTest(listing=refused), self.assertRaisesRegex(ValueError, reason):
+                package.developer_id_identity(refused)
 
-    def test_the_api_key_is_the_p8_file_or_its_base64(self):
-        pem = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMG\n-----END PRIVATE KEY-----"
-        self.assertEqual(package.api_private_key(pem), pem.encode())
-        encoded = base64.b64encode(pem.encode()).decode()
-        self.assertEqual(package.api_private_key(f"{encoded[:20]}\n{encoded[20:]}"), pem.encode())
-        for value in (base64.b64encode(b"not a key").decode(), "not base64!"):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "APPLE_API_PRIVATE_KEY"):
-                package.api_private_key(value)
+    @unittest.skipUnless(sys.platform == "darwin", "macOS packaging")
+    def test_app_and_disk_image_are_each_notarized_and_stapled_only_with_an_apple_id(self):
+        # Stand-ins for Apple's tools: they show the order and refuse nothing.
+        commands = []
+
+        def record(*args, **options):
+            commands.append(" ".join([Path(str(args[0])).name, *(Path(str(arg)).name for arg in args[1:])]))
+            return '{"id": "2efe2717-52ef-43a5-96dc-0797e4ca1041", "status": "Accepted"}' if options.get("capture") else ""
+
+        with tempfile.TemporaryDirectory(prefix="huda-notary-fixture-") as temporary, \
+                mock.patch.multiple(package, run=record, run_private=record):
+            app, dmg = Path(temporary) / "Huda.app", Path(temporary) / "Huda.dmg"
+            package.notarize_app(app, self.APPLE_ID)
+            package.sign_dmg(dmg, self.SHA1, Path("keychain"), self.APPLE_ID)
+            notarized = [command.split()[:4] for command in commands]
+            commands.clear()
+            package.sign_dmg(dmg, self.SHA1, Path("keychain"), self.CERTIFICATE)
+        self.assertEqual(notarized, [
+            ["ditto", "-c", "-k", "--keepParent"], ["xcrun", "notarytool", "submit", "Huda.zip"],
+            ["xcrun", "stapler", "staple", "Huda.app"], ["xcrun", "stapler", "validate", "Huda.app"],
+            ["spctl", "--assess", "--type", "execute"],
+            ["codesign", "--force", "--timestamp", "--sign"], ["codesign", "--verify", "--strict", "Huda.dmg"],
+            ["xcrun", "notarytool", "submit", "Huda.dmg"],
+            ["xcrun", "stapler", "staple", "Huda.dmg"], ["xcrun", "stapler", "validate", "Huda.dmg"]])
+        self.assertFalse([command for command in commands if command.startswith("xcrun")])
 
     def test_a_failing_command_with_a_credential_does_not_show_it(self):
         secret = "s3cret-value"
@@ -391,6 +406,23 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertTrue((app / "Contents/Resources/huda.icns").is_file())
         self.assertNotIn("LSUIElement", info)  # ordinary recoverable desktop, not hidden-only agent
         self.assertEqual(info["NSHumanReadableCopyright"], "Copyright (c) DevSolux (www.devsolux.com)")
+
+    @unittest.skipIf(sys.platform == "win32", "made on macOS; tar and its links need Unix")
+    def test_the_package_for_soluxhub_holds_only_the_app(self):
+        target = "aarch64-apple-darwin"
+        self.binaries_for(target)
+        app = package.stage_mac(self.base / "stage", self.binaries, target, self.root)
+        (self.base / "stage" / "neighbour").write_text("not part of the package", encoding="utf-8")
+        if sys.platform == "darwin":  # an attribute that tar would keep in a hidden ._ file
+            subprocess.run(["xattr", "-w", "com.devsolux.test", "value", str(app / "Contents/Info.plist")], check=True)
+        output = self.base / "Huda.app.tar.gz"
+        package.mac_package(app, output)
+        with tarfile.open(output) as archive:
+            names = archive.getnames()
+        self.assertEqual({name.split("/")[0] for name in names}, {"Huda.app"})
+        self.assertIn("Huda.app/Contents/MacOS/huda", names)
+        self.assertFalse([name for name in names if Path(name).name.startswith("._")])
+        self.assertEqual(set(package.MAC_PACKAGE_ARCH), {name for name in package.TARGETS if "apple" in name})
 
     def test_every_copy_of_the_copyright_names_the_holder_in_license(self):
         line = package.copyright_line(ROOT)

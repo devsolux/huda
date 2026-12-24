@@ -53,10 +53,10 @@ Workflow permissions are read-only and actions use immutable commit pins. No wor
 runs on pull requests. The only stored secrets any workflow reads are the optional
 operating-system signing credentials (Developer ID, notarization, Authenticode), listed by
 name in the Makefile and enforced by `make check-workflows`. They live in the `signing`
-environment, which only `main` and tags `v*` may use, and reach only the macOS and Windows
-packaging steps of the `package` job: after every check and build, on a fresh runner where
-no dependency's build script has run, without write permissions, and only as environment
-variables of that step. The packaging script keeps them in a temporary keychain, certificate
+environment, which only `main` and tags `v*` may use. The `preflight` job sees whether each of
+Apple's is set. The values reach only the macOS and Windows packaging steps of the `package`
+job: after every check and build, on a fresh runner where no dependency's build script has run,
+without write permissions, and only as environment variables of that step. The packaging script keeps them in a temporary keychain, certificate
 store entry or file that it removes afterwards, and its errors never print them. When they are
 empty the packages fall back to an ad-hoc signature or none. Only the keyless signing job
 receives `id-token: write`; it runs after every gate, checks out no code, signs only files

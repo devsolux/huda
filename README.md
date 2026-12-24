@@ -88,6 +88,7 @@ evaluating it.
   SmartScreen warn on first launch. The release workflow adds these signatures once its
   `signing` environment holds the credentials
   ([operating-system signing](docs/desktop-build.md#operating-system-signing)).
+- Huda contains no updater ([updates](#updates)).
 - MCP over HTTP, some API routes and the remote, macOS and Windows Bridge backends are incomplete.
 - Huda speaks only MCP `2026-07-28`, and Claude Code 2.1.282 still opens with `initialize`, which
   Huda refuses, so that client cannot use Huda yet. See
@@ -100,8 +101,8 @@ and in [open decisions](docs/open-decisions.md).
 
 | Platform | Target | Package |
 |---|---|---|
-| macOS, Apple Silicon | `aarch64-apple-darwin` | `.dmg` containing `Huda.app` |
-| macOS, Intel | `x86_64-apple-darwin` | `.dmg` containing `Huda.app` |
+| macOS, Apple Silicon | `aarch64-apple-darwin` | `.dmg` containing `Huda.app`; `macos-arm64.app.tar.gz` for SoluxHub |
+| macOS, Intel | `x86_64-apple-darwin` | `.dmg` containing `Huda.app`; `macos-x64.app.tar.gz` for SoluxHub |
 | Windows, x64 | `x86_64-pc-windows-msvc` | Per-user setup `.exe` and portable `.zip` |
 | Linux, x64 | `x86_64-unknown-linux-gnu` | `.deb` built against the Ubuntu 24.04 baseline |
 
@@ -137,6 +138,13 @@ For releases up to `v1.3.0`, the workflow file in that identity is `desktop.yml`
 operating-system code signature. Releases published before signing was introduced include only `SHA256SUMS`.
 
 On macOS, move `Huda.app` to Applications before enabling launch at login.
+
+### Updates
+
+On the Mac, SoluxHub (the DevSolux launcher) installs Huda and its updates from the
+`.app.tar.gz` package after checking its signature. Without it, and on Windows and Linux,
+download the new version from the release page and install it over the old one. Huda itself never
+looks for a new version.
 
 ## Quick start
 
@@ -315,7 +323,7 @@ rustup toolchain install 1.100.1 --profile minimal --component rustfmt --compone
 ./dev.sh test       # default, headless and all-feature tests
 ./dev.sh build      # desktop and helper binaries
 ./dev.sh run        # debug desktop
-./dev.sh dmg        # release .app and .dmg, ad-hoc signed for local testing
+./dev.sh dmg        # release .app, .dmg and SoluxHub package, ad-hoc signed for local testing
 ./dev.sh all        # check, test, build and package
 ./dev.sh clean      # remove package and test output, keep target directories
 ./dev.sh clean-all  # also remove target directories, Tauri schemas and mobile build output
@@ -380,8 +388,9 @@ macOS its last step, the artifact upload, cannot reach act's artifact server and
 2. Runs the checks of `make ci` on all four targets, each on its own native runner, and builds
    and packages them.
 3. Signs the macOS packages with Developer ID and has them notarized, and signs the Windows
-   ones with Authenticode, when the `signing` environment holds those credentials. Without
-   them, macOS packages keep an ad-hoc signature and Windows ones stay unsigned
+   ones with Authenticode, when the `signing` environment holds those credentials. With the
+   certificate alone macOS packages are signed but not notarized. Without it they keep an ad-hoc
+   signature, and Windows ones stay unsigned
    ([operating-system signing](docs/desktop-build.md#operating-system-signing)).
 4. Signs every package and the combined `SHA256SUMS` keylessly with Sigstore cosign, then
    verifies each signature.

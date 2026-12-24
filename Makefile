@@ -54,9 +54,8 @@ ALLOWED_ACTIONS := sigstore/cosign-installer@*
 # release's package job, kept in the `signing` environment (github-signing-env). Empty ones fall
 # back to Sigstore alone. scripts/package_desktop.py and scripts/test_desktop_assets.py hold the
 # same names.
-SIGNING_SECRETS := APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
-	APPLE_API_PRIVATE_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_ID APPLE_APP_SPECIFIC_PASSWORD \
-	APPLE_TEAM_ID WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD
+SIGNING_SECRETS := APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
+	WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD
 
 # Written into the body of every commit github-push makes. Keep in step with ci and security.
 CHECKS_PASSED := ci (lock, native toolchain, workflows, fmt, clippy, check_sqlite, test_desktop_assets, test in three feature sets, secret files), security (gitleaks, cargo audit, trivy, actionlint, zizmor)
@@ -125,8 +124,8 @@ test: ## Default, headless and all-feature Rust tests
 
 # A workflow reads no stored secret but the signing credentials of SIGNING_SECRETS, each by its
 # name: never `secrets[...]`, `toJSON(secrets)` or `secrets: inherit`, and the setup action none.
-# test_desktop_assets.py checks that only the release's package steps read them. Every action is
-# pinned to a full commit.
+# test_desktop_assets.py checks that only the release's package steps read their values. Every
+# action is pinned to a full commit.
 check-workflows: ## Workflows read only the signing secrets and pin every action to a commit
 	@$(STRICT); \
 	FILES=$$(find .github/workflows .github/actions -type f \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null || true); \

@@ -6,11 +6,11 @@ codesign/hdiutil (macOS), dpkg-deb (Linux), ISCC 7.1 (Windows installer).
 
 Packages are ad-hoc signed on macOS and unsigned on Windows. Only with --sign-from-env, and only
 when the environment holds complete credentials, do they get an operating-system signature:
-Developer ID with the hardened runtime, notarization and a stapled ticket (codesign, xcrun
-notarytool and stapler), or Authenticode (signtool). Empty credentials fall back to the default
-signature; partly set ones are refused. Credentials are never read without the flag, never
-printed, and kept only in a temporary keychain, certificate store entry or file that is removed
-afterwards. docs/desktop-build.md, Operating-system signing, lists the variables.
+Developer ID with the hardened runtime and, with an Apple ID, notarization and a stapled ticket
+(codesign, xcrun notarytool and stapler), or Authenticode (signtool). Empty credentials fall back
+to the default signature; partly set ones are refused. Credentials are never read without the
+flag, never printed, and kept only in a temporary keychain, certificate store entry or file that
+is removed afterwards. docs/desktop-build.md, Operating-system signing, lists the variables.
 """
 
 import argparse
@@ -45,14 +45,16 @@ TARGETS = {
 # Operating-system signing credentials, read only with --sign-from-env. SIGNING_SECRETS in the
 # Makefile lists the same names: the only stored secrets the release workflow may read.
 MAC_CERTIFICATE = ("APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD")
-MAC_IDENTITY = "APPLE_SIGNING_IDENTITY"
-MAC_API_KEY = ("APPLE_API_PRIVATE_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER")
-MAC_APPLE_ID = ("APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID")
+MAC_APPLE_ID = ("APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID")
 WINDOWS_CERTIFICATE = ("WINDOWS_CERTIFICATE", "WINDOWS_CERTIFICATE_PASSWORD")
-SIGNING_VARIABLES = (*MAC_CERTIFICATE, MAC_IDENTITY, *MAC_API_KEY, *MAC_APPLE_ID, *WINDOWS_CERTIFICATE)
+SIGNING_VARIABLES = (*MAC_CERTIFICATE, *MAC_APPLE_ID, *WINDOWS_CERTIFICATE)
 # Kept byte for byte; every other value loses surrounding whitespace, such as a final newline.
-PASSWORDS = frozenset({"APPLE_CERTIFICATE_PASSWORD", "APPLE_APP_SPECIFIC_PASSWORD",
+PASSWORDS = frozenset({"APPLE_CERTIFICATE_PASSWORD", "APPLE_PASSWORD",
                        "WINDOWS_CERTIFICATE_PASSWORD"})
+# The team of the owner's Developer ID. SoluxHub accepts no other.
+MAC_TEAM = "BJN7MCFNM8"
+# The architecture in the name of the package SoluxHub installs, Huda-<version>-macos-<arch>.app.tar.gz.
+MAC_PACKAGE_ARCH = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x64"}
 # An RFC 3161 timestamp keeps an Authenticode signature valid after its certificate expires.
 WINDOWS_TIMESTAMP_URL = "http://timestamp.digicert.com"
 NOTARIZATION_TIMEOUT = "45m"
@@ -95,10 +97,11 @@ def run_private(*args: str | Path, timeout: int = 600, capture: bool = False, ch
 
 
 def signing_credentials(system: str, environ: Mapping[str, str]) -> dict[str, str] | None:
-    """The complete operating-system signing credentials for `system` in `environ`, or None when
-    they are all empty: the fallback to an ad-hoc signature (macOS) or none (Windows, Linux).
-    Each set is all or nothing, and a partial one is refused: a release left unsigned because one
-    secret was missing is the failure this guards against."""
+    """The complete operating-system signing credentials for `system` in `environ`, or None
+    without a certificate: the fallback to an ad-hoc signature (macOS) or none (Windows, Linux).
+    On macOS they include the Apple ID that notarizes only when it is set. Each set is all or
+    nothing, and a partial one is refused: a release left unsigned because one secret was missing
+    is the failure this guards against."""
     def value(name: str) -> str:
         raw = environ.get(name, "")
         return raw if name in PASSWORDS else raw.strip()
@@ -112,19 +115,11 @@ def signing_credentials(system: str, environ: Mapping[str, str]) -> dict[str, st
         return bool(present)
 
     if system == "Darwin":
-        certificate = complete(MAC_CERTIFICATE)
-        api_key = complete(MAC_API_KEY)
         apple_id = complete(MAC_APPLE_ID)
-        if not certificate:
-            if api_key or apple_id or value(MAC_IDENTITY):
-                raise ValueError("Notarization needs the Developer ID certificate: "
-                                 "APPLE_CERTIFICATE and APPLE_CERTIFICATE_PASSWORD are empty")
+        # Apple notarizes only an app signed with the certificate, so an Apple ID alone goes unused.
+        if not complete(MAC_CERTIFICATE):
             return None
-        if not (api_key or apple_id):
-            raise ValueError("Gatekeeper still blocks a Developer ID app that is not notarized: set "
-                             "APPLE_API_PRIVATE_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER, or "
-                             "APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID")
-        names = (*MAC_CERTIFICATE, MAC_IDENTITY, *(MAC_API_KEY if api_key else MAC_APPLE_ID))
+        names = (*MAC_CERTIFICATE, *(MAC_APPLE_ID if apple_id else ()))
     elif system == "Windows":
         if not complete(WINDOWS_CERTIFICATE):
             return None
@@ -139,16 +134,6 @@ def decode_base64(name: str, value: str) -> bytes:
         return base64.b64decode("".join(value.split()), validate=True)
     except binascii.Error:
         raise ValueError(f"{name} is not base64") from None
-
-
-def api_private_key(value: str) -> bytes:
-    """APPLE_API_PRIVATE_KEY holds the App Store Connect AuthKey_<id>.p8 file or its base64."""
-    marker = "-----BEGIN PRIVATE KEY-----"
-    text = value if marker in value else decode_base64(
-        "APPLE_API_PRIVATE_KEY", value).decode("ascii", "replace")
-    if marker not in text:
-        raise ValueError("APPLE_API_PRIVATE_KEY is neither an App Store Connect .p8 key nor its base64")
-    return text.encode("ascii")
 
 
 def target_directory(root: Path = ROOT) -> Path:
@@ -274,7 +259,8 @@ def stage_mac(stage: Path, binaries: Path, target: str, root: Path = ROOT, *,
 def sign_mac(app: Path, identity: str | None = None, keychain: Path | None = None) -> None:
     """Without an identity, an ad-hoc signature: it permits local testing and is NOT Developer
     ID or notarization. With one, Developer ID with the hardened runtime and a secure timestamp,
-    as notarization requires. The helper and the desktop first, then the bundle that seals them."""
+    as notarization requires. The helper and the desktop first, then the bundle that seals them.
+    Refuses a Developer ID signature of another team."""
     if identity is None:
         command: tuple[str | Path, ...] = ("codesign", "--force", "--sign", "-")
     else:
@@ -286,6 +272,12 @@ def sign_mac(app: Path, identity: str | None = None, keychain: Path | None = Non
         run(*command, app / "Contents/MacOS" / name)
     run(*command, app)
     run("codesign", "--verify", "--deep", "--strict", app)
+    if identity is not None:
+        for signed in (app / "Contents/MacOS/huda", app):
+            details = subprocess.run(["codesign", "--display", "--verbose=2", str(signed)],
+                                     capture_output=True, text=True, check=True, timeout=60).stderr
+            if f"TeamIdentifier={MAC_TEAM}" not in details.splitlines():
+                raise ValueError(f"{signed.name} is not signed by the team {MAC_TEAM}")
 
 
 def keychain_search_list() -> list[str]:
@@ -294,19 +286,18 @@ def keychain_search_list() -> list[str]:
     return [line.strip().strip('"') for line in output.splitlines() if line.strip()]
 
 
-def developer_id_identity(listing: str, requested: str = "") -> str:
+def developer_id_identity(listing: str) -> str:
     """The SHA-1 of the one valid Developer ID Application identity in `security find-identity`
-    output, or of the one APPLE_SIGNING_IDENTITY names by its name or SHA-1."""
-    identities = re.findall(r'^\s*\d+\) ([0-9A-F]{40}) "(Developer ID Application: [^"]+)"$',
+    output, which must belong to MAC_TEAM."""
+    identities = re.findall(r'^\s*\d+\) ([0-9A-F]{40}) "Developer ID Application: [^"]*\(([A-Z0-9]{10})\)"$',
                             listing, re.MULTILINE)
-    if requested:
-        identities = [(sha1, name) for sha1, name in identities
-                      if requested == name or requested.upper() == sha1]
     if len(identities) != 1:
-        named = " named by APPLE_SIGNING_IDENTITY" if requested else ""
         raise ValueError(f"APPLE_CERTIFICATE holds {len(identities)} valid Developer ID Application "
-                         f"identities{named}; exactly one is required")
-    return identities[0][0]
+                         "identities; exactly one is required")
+    sha1, team = identities[0]
+    if team != MAC_TEAM:
+        raise ValueError(f"APPLE_CERTIFICATE belongs to another team than {MAC_TEAM}")
+    return sha1
 
 
 @contextlib.contextmanager
@@ -334,41 +325,57 @@ def mac_signing_identity(credentials: Mapping[str, str]) -> Iterator[tuple[str, 
             run("security", "list-keychains", "-d", "user", "-s", keychain, *searched)
             listing = run_private("security", "find-identity", "-v", "-p", "codesigning", keychain,
                                   capture=True)
-            yield developer_id_identity(listing, credentials.get(MAC_IDENTITY, "")), keychain
+            yield developer_id_identity(listing), keychain
         finally:
             subprocess.run(["security", "list-keychains", "-d", "user", "-s", *searched],
                            check=False, timeout=60)
             subprocess.run(["security", "delete-keychain", str(keychain)], check=False, timeout=60)
 
 
-def notarize_dmg(dmg: Path, identity: str, keychain: Path, credentials: Mapping[str, str]) -> None:
-    """Signs the disk image, has Apple's notary service check it with the app inside, and staples
-    the ticket to it, so Gatekeeper accepts it offline too."""
+def notarize(upload: Path, credentials: Mapping[str, str]) -> None:
+    """Has Apple's notary service check the archive or disk image and everything inside it."""
+    auth = ("--apple-id", credentials["APPLE_ID"], "--password", credentials["APPLE_PASSWORD"],
+            "--team-id", credentials["APPLE_TEAM_ID"])
+    output = run_private("xcrun", "notarytool", "submit", upload, *auth, "--wait",
+                         "--timeout", NOTARIZATION_TIMEOUT, "--output-format", "json",
+                         timeout=3600, capture=True, check=False)
+    submission = notary_submission(output)
+    if submission.get("status") != "Accepted":
+        if re.fullmatch(r"[0-9a-f-]{36}", submission.get("id", "")):
+            # The notary log names each problem; it holds no credential.
+            run_private("xcrun", "notarytool", "log", submission["id"], *auth, check=False)
+        raise ValueError(f"Notarization of {upload.name} ended {submission.get('status', 'without a result')}: "
+                         f"{submission.get('message', '')}")
+
+
+def notarize_app(app: Path, credentials: Mapping[str, str]) -> None:
+    """Notarizes the app and staples the ticket to it, so every package made from it afterwards
+    carries the ticket. Apple takes an app only inside an archive."""
+    with tempfile.TemporaryDirectory(prefix="huda-notary-") as temporary:
+        upload = Path(temporary) / f"{app.stem}.zip"
+        run("ditto", "-c", "-k", "--keepParent", app, upload)
+        notarize(upload, credentials)
+    run("xcrun", "stapler", "staple", app)
+    run("xcrun", "stapler", "validate", app)
+    run("spctl", "--assess", "--type", "execute", "--verbose=4", app)
+
+
+def sign_dmg(dmg: Path, identity: str, keychain: Path, credentials: Mapping[str, str]) -> None:
+    """Signs the disk image and, with an Apple ID, has it notarized and staples the ticket, so
+    Gatekeeper accepts it offline too."""
     run("codesign", "--force", "--timestamp", "--sign", identity, "--keychain", keychain, dmg)
     run("codesign", "--verify", "--strict", dmg)
-    with tempfile.TemporaryDirectory(prefix="huda-notary-") as temporary:
-        if "APPLE_API_PRIVATE_KEY" in credentials:
-            key = Path(temporary) / f"AuthKey_{credentials['APPLE_API_KEY_ID']}.p8"
-            key.write_bytes(api_private_key(credentials["APPLE_API_PRIVATE_KEY"]))
-            key.chmod(0o600)
-            auth: tuple[str | Path, ...] = ("--key", key, "--key-id", credentials["APPLE_API_KEY_ID"],
-                                            "--issuer", credentials["APPLE_API_ISSUER"])
-        else:
-            auth = ("--apple-id", credentials["APPLE_ID"],
-                    "--password", credentials["APPLE_APP_SPECIFIC_PASSWORD"],
-                    "--team-id", credentials["APPLE_TEAM_ID"])
-        output = run_private("xcrun", "notarytool", "submit", dmg, *auth, "--wait",
-                             "--timeout", NOTARIZATION_TIMEOUT, "--output-format", "json",
-                             timeout=3600, capture=True, check=False)
-        submission = notary_submission(output)
-        if submission.get("status") != "Accepted":
-            if re.fullmatch(r"[0-9a-f-]{36}", submission.get("id", "")):
-                # The notary log names each problem; it holds no credential.
-                run_private("xcrun", "notarytool", "log", submission["id"], *auth, check=False)
-            raise ValueError(f"Notarization of {dmg.name} ended {submission.get('status', 'without a result')}: "
-                             f"{submission.get('message', '')}")
-    run("xcrun", "stapler", "staple", dmg)
-    run("xcrun", "stapler", "validate", dmg)
+    if "APPLE_ID" in credentials:
+        notarize(dmg, credentials)
+        run("xcrun", "stapler", "staple", dmg)
+        run("xcrun", "stapler", "validate", dmg)
+
+
+def mac_package(app: Path, output: Path) -> None:
+    """The package SoluxHub installs: the finished app and nothing else. Without COPYFILE_DISABLE
+    macOS may add hidden ._ files, which SoluxHub refuses."""
+    subprocess.run(["tar", "-czf", str(output), "-C", str(app.parent), app.name], check=True,
+                   timeout=600, env={**os.environ, "COPYFILE_DISABLE": "1"})
 
 
 def notary_submission(output: str) -> dict[str, str]:
@@ -559,8 +566,11 @@ def main() -> int:
     dist = ROOT / "dist" / args.target
     dist.mkdir(parents=True, exist_ok=True)
     base = f"Huda-{info['version']}-{args.target}"
-    suffixes = {"Darwin": [".app", ".dmg"], "Linux": [".deb"], "Windows": ["-portable.zip", "-setup.exe"]}[system]
-    if any((dist / (base + suffix)).exists() for suffix in suffixes):
+    outputs = {"Darwin": [f"{base}.app", f"{base}.dmg"], "Linux": [f"{base}.deb"],
+               "Windows": [f"{base}-portable.zip", f"{base}-setup.exe"]}[system]
+    if system == "Darwin":
+        outputs.append(f"Huda-{info['version']}-macos-{MAC_PACKAGE_ARCH[args.target]}.app.tar.gz")
+    if any((dist / name).exists() for name in outputs):
         raise ValueError(f"Output exists in {dist}. Move previous build artifacts explicitly; nothing was overwritten")
     # The keychain or certificate store entry goes before the staging directory does.
     with tempfile.TemporaryDirectory(prefix=".huda-stage-", dir=dist) as temporary, \
@@ -568,12 +578,14 @@ def main() -> int:
         stage = Path(temporary)
         if system == "Darwin":
             dmg = dist / f"{base}.dmg"
-            notarized = credentials is not None and args.format in {"all", "dmg"}
+            notarized = credentials is not None and "APPLE_ID" in credentials
             identity = keychain = None
             if credentials:
                 identity, keychain = signing.enter_context(mac_signing_identity(credentials))
             app = stage_mac(stage, binaries, args.target, signed=credentials is not None, notarized=notarized)
             sign_mac(app, identity, keychain)
+            if credentials and notarized:
+                notarize_app(app, credentials)
             if args.format in {"all", "dmg"}:
                 image_source = stage / "image"
                 image_source.mkdir()
@@ -583,7 +595,9 @@ def main() -> int:
                     "-format", "UDZO", dmg)
                 run("hdiutil", "verify", dmg)
                 if credentials and identity and keychain:
-                    notarize_dmg(dmg, identity, keychain, credentials)
+                    sign_dmg(dmg, identity, keychain, credentials)
+            if args.format == "all":
+                mac_package(app, dist / outputs[-1])
             if args.format in {"all", "app"}:
                 shutil.copytree(app, dist / f"{base}.app")
             signature = ("Developer ID signed with the hardened runtime"
@@ -620,10 +634,10 @@ def main() -> int:
                     verify_windows(signtool, dist / f"{base}-setup.exe")
             signature = "Authenticode signed" if credentials else "unsigned"
     if args.sign_from_env and credentials is None and system != "Linux":
-        signature += " (the signing credentials are empty)"
+        signature += " (no certificate is set)"
     # File packages only; each .app includes its own lock and build metadata.
     lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in sorted(dist.iterdir())
-             if p.is_file() and p.suffix in {".dmg", ".deb", ".zip", ".exe"}]
+             if p.is_file() and p.suffix in {".dmg", ".gz", ".deb", ".zip", ".exe"}]
     # LF on every host so `sha256sum -c` works on files produced by Windows runners.
     (dist / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"Created native test packages in {dist}: {signature}. "

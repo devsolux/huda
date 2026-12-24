@@ -2,8 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- Releases carry `Huda-<version>-macos-arm64.app.tar.gz` and `Huda-<version>-macos-x64.app.tar.gz`,
+  the packages SoluxHub installs and updates Huda from on the Mac. Huda itself contains no updater:
+  elsewhere, download the new version from the release page.
+
 ### Changed
 
+- Apple signing in the release workflow has three cases: Apple ID and certificate (Developer ID,
+  notarized), certificate only (Developer ID, not notarized, refused before) and no certificate
+  (ad-hoc; an Apple ID alone only gives a warning). The certificate must belong to the team
+  `BJN7MCFNM8`. Half a set stops the run in its first job. The app now has its own notarization
+  ticket, not only the DMG. The secret `APPLE_APP_SPECIFIC_PASSWORD` is now `APPLE_PASSWORD`;
+  `APPLE_SIGNING_IDENTITY` and the App Store Connect key are gone.
+- The release workflow repeats a Sigstore signature that fails, up to five times.
 - Claude Code now loads the shared rules: `CLAUDE.md` imports `AGENTS.md` with `@AGENTS.md`
   instead of only linking to it, and keeps just what is specific to Claude Code. The dependency
   and runtime standards skill reaches Claude Code through a relative symlink in `.claude/skills/`,

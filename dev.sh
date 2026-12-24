@@ -28,7 +28,7 @@ Usage: ./dev.sh <command>
   build      Build release huda + huda-desktop for aarch64-apple-darwin.
   run        Run the desktop in debug mode, as Huda.app; no provider or login opt-in implied.
   bundle     Build and package an ad-hoc-signed Huda.app for local testing.
-  dmg        Build Huda.app + DMG for local testing, not notarized distribution.
+  dmg        Build Huda.app, DMG and SoluxHub package for local testing, not notarized.
   all        Check + test + build + app/DMG packaging.
   help       Show this help.
 Existing package output is not overwritten; move prior dist artifacts explicitly.

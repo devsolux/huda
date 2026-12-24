@@ -12,7 +12,7 @@ The tree is rustfmt-formatted with the pinned toolchain and `cargo fmt --all -- 
 
 Use a native arm64 terminal, not Rosetta. Run `./dev.sh --help` for the available commands. This script targets `aarch64-apple-darwin` explicitly, sets minimum macOS 13.0 and never sets `target-cpu=native`, keeping the app usable across supported Apple Silicon rather than tying output to one M4 CPU. It runs the pinned rustup toolchain's own binaries (resolved through `rustup which`) and verifies the rustfmt/clippy components, so a Homebrew `cargo` earlier on `PATH` cannot silently substitute another compiler. On 2026-10-09 `doctor`, `check`, `test`, `build` and packaging ran successfully on a macOS 26 Apple Silicon host.
 
-`./dev.sh dmg` builds both binaries, puts them in Huda.app/Contents/MacOS, includes the approved ICNS and Cargo identity/version, ad-hoc signs the binaries and bundle, verifies that signature, creates a DMG, and verifies its image. These local test signatures **do not** bypass Gatekeeper or constitute Developer ID/notarization. Local packaging never reads a signing credential. Only the release workflow adds Developer ID, the hardened runtime and notarization, and only when its `signing` environment holds the credentials (Operating-system signing, below). Do not distribute a candidate as signed or notarized unless its run's summary says so; native smoke qualification remains a separate gate.
+`./dev.sh dmg` builds both binaries, puts them in Huda.app/Contents/MacOS, includes the approved ICNS and Cargo identity/version, ad-hoc signs the binaries and bundle, verifies that signature, creates a DMG and the package for SoluxHub, and verifies the image. These local test signatures **do not** bypass Gatekeeper or constitute Developer ID/notarization. Local packaging never reads a signing credential. Only the release workflow adds Developer ID, the hardened runtime and notarization, each only when its `signing` environment holds the credentials (Operating-system signing, below). Do not distribute a candidate as signed or notarized unless its run's summary says so; native smoke qualification remains a separate gate.
 
 ## Intel macOS
 
@@ -80,17 +80,21 @@ For releases up to `v1.3.0` the workflow file in that identity is `desktop.yml`.
 
 On every OS test actual launch, first initialization/secret-store prompt, two simultaneous MCP clients and GUI sharing one writer, read-only queries, login enable/disable/relocation, tray show/close/quit, missing tray host, sleep/resume, cancellation/EOF, backup/WAL crash recovery, upgrade/uninstall data retention and authorized offline/online behavior. Test Windows pipe squatting/different SID/remote rejection, DACL inheritance, long/Unicode paths and cancellation lifetime; test macOS Keychain/LaunchAgent/app translocation and Linux X11/Wayland/Secret Service. Record actual results. On 2026-10-09 only the macOS arm64 launch/relaunch/background-relaunch smoke with an isolated HOME, the helper CLI smoke and ad-hoc packaging were executed; everything else in this list remains open.
 
+## The package for SoluxHub
+
+On the Mac SoluxHub installs Huda and its updates. It uses `Huda-<version>-macos-arm64.app.tar.gz` (`macos-x64` for Intel) from the GitHub release and its Sigstore bundle, and checks the signature before it installs anything. The package is made last, from the finished app with its signature and ticket. It holds only `Huda.app` and no hidden `._` files (`COPYFILE_DISABLE=1`). Huda itself contains no updater on any platform: without SoluxHub, download the new version from the release page.
+
 ## Operating-system signing
 
 The release's `package` job gives the packages an operating-system signature only when the `signing` environment holds the credentials. Only its macOS and Windows packaging steps read them, on a runner where no dependency's build script has run, and pass them to `scripts/package_desktop.py --sign-from-env`. Each platform falls back on its own:
 
 | Platform | Credentials set | Credentials empty |
 |---|---|---|
-| macOS | Developer ID signature with the hardened runtime and a secure timestamp on both binaries and the bundle; the DMG signed, notarized by Apple and stapled | Ad-hoc signature, not notarized |
+| macOS | 1. Apple ID and certificate: Developer ID signature with the hardened runtime and a secure timestamp on both binaries and the bundle; the app notarized by Apple and stapled, then the DMG made from it signed, notarized and stapled too. 2. Certificate only: the same signatures, not notarized | 3. No certificate: ad-hoc signature, not notarized |
 | Windows | Authenticode (SHA-256, RFC 3161 timestamp) on both executables, Setup and its uninstaller | Unsigned |
 | Linux | None | None |
 
-Either way the `sign` job then signs every package and `SHA256SUMS` with Sigstore cosign, so every release can be verified the same way. Credentials that are only partly set fail the job instead of falling back. Each package's `build-info.json` records `signed_release` and `notarized`, and the job summary names each target's signature. Locally, `package_desktop.py` reads no credential unless `--sign-from-env` is given.
+Either way the `sign` job then signs every package and `SHA256SUMS` with Sigstore cosign, so every release can be verified the same way. Credentials that are only partly set fail the run instead of falling back, Apple's already in the `preflight` job, which sees only which of them are set. An Apple ID without the certificate only gives a warning, because Apple notarizes only apps signed with a Developer ID. A certificate that cannot be used fails the run. Each package's `build-info.json` records `signed_release` and `notarized`, and the job summary names each target's signature. Locally, `package_desktop.py` reads no credential unless `--sign-from-env` is given.
 
 `make github-signing-env` creates the `signing` environment and allows only `main` and tags `v*` to deploy to it, so a run from another branch or tag gets none of its secrets. Set each secret with `gh secret set <NAME> --env signing`:
 
@@ -98,21 +102,21 @@ Either way the `sign` job then signs every package and `SHA256SUMS` with Sigstor
 |---|---|
 | `APPLE_CERTIFICATE` | Base64 of the Developer ID Application certificate and its private key, exported as `.p12` |
 | `APPLE_CERTIFICATE_PASSWORD` | The `.p12` password |
-| `APPLE_SIGNING_IDENTITY` | Optional: the identity's name or SHA-1, if the `.p12` holds more than one Developer ID Application identity |
-| `APPLE_API_PRIVATE_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | Notarization with an App Store Connect API key: the `AuthKey_<id>.p8` file or its base64, the key ID and the issuer ID |
-| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Or notarization with an Apple Account: its email, an app-specific password and the team ID |
+| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | Notarization with an Apple Account: its email, an app-specific password and the team ID |
 | `WINDOWS_CERTIFICATE` | Base64 of the Authenticode code-signing certificate and its private key, exported as `.pfx` |
 | `WINDOWS_CERTIFICATE_PASSWORD` | The `.pfx` password |
 
-macOS needs the certificate and one complete notarization set; when both sets are complete, the API key is used. A Developer ID signature without notarization is refused, because Gatekeeper would block it anyway. For example:
+The `.p12` must hold exactly one Developer ID Application identity, of the team `BJN7MCFNM8`. For example:
 
 ```bash
 base64 -i DeveloperIDApplication.p12 | gh secret set APPLE_CERTIFICATE --env signing
 gh secret set APPLE_CERTIFICATE_PASSWORD --env signing
-gh secret set APPLE_API_PRIVATE_KEY --env signing < AuthKey_ABC123DEFG.p8
+gh secret set APPLE_ID --env signing
+gh secret set APPLE_PASSWORD --env signing
+gh secret set APPLE_TEAM_ID --env signing
 ```
 
-On macOS the certificate lives in a temporary keychain for the run, which is deleted afterwards; `xcrun notarytool submit --wait` notarizes the DMG and `xcrun stapler` staples the ticket. On Windows the `.pfx` is imported into the runner user's certificate store, so no password is on a command line; `signtool` from the newest installed Windows SDK signs by thumbprint, Inno Setup signs Setup and its uninstaller with the same command, and the imported certificates are removed afterwards. A failing command never prints a credential.
+On macOS the certificate lives in a temporary keychain for the run, which is deleted afterwards; `xcrun notarytool submit --wait` notarizes the app and then the DMG, `xcrun stapler` staples each ticket, and `spctl` must accept the app before anything is made from it. On Windows the `.pfx` is imported into the runner user's certificate store, so no password is on a command line; `signtool` from the newest installed Windows SDK signs by thumbprint, Inno Setup signs Setup and its uninstaller with the same command, and the imported certificates are removed afterwards. A failing command never prints a credential.
 
 Limits:
 
