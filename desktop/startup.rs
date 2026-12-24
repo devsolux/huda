@@ -66,6 +66,8 @@ fn launcher(enabling: bool) -> Result<AutoLaunch> {
         }
     }
     let path = std::env::current_exe()?.canonicalize()?;
+    // From an AppImage the running file is gone after it ends; the entry starts the AppImage.
+    let path = huda::runtime::helper::app_image(&path).unwrap_or(path);
     #[cfg(windows)]
     let path = {
         let value = path.to_string_lossy();

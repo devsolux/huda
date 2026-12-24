@@ -9,6 +9,8 @@
   app is packed for it as `Huda-<version>-macos-<aarch64|x86_64>.app.tar.gz`, and the Windows
   installer records its version and program for it in the registry. Huda itself contains no updater:
   without SoluxHub, download the new version from the release page.
+- **Quit Huda and Core**, in Settings and in the tray menu, also ends the Core, so that nothing of
+  Huda keeps running, for example before an update.
 - `docs/release.md` describes the checks, the steps of a release and its signing.
 
 ### Changed

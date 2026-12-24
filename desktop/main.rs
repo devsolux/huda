@@ -125,6 +125,8 @@ struct Desktop {
     background_requested: bool,
     keep_running: bool,
     quitting: bool,
+    /// The Core is being stopped; the desktop quits once it has.
+    stopping: Option<mpsc::Receiver<huda::error::Result<()>>>,
     startup_state: Option<bool>,
     startup_pending: Option<mpsc::Receiver<huda::error::Result<bool>>>,
     shell_status: String,
@@ -167,6 +169,7 @@ impl Desktop {
             background_requested: background,
             keep_running: background,
             quitting: false,
+            stopping: None,
             startup_state: None,
             startup_pending: None,
             shell_status: "Login registration has not been checked".into(),
@@ -286,6 +289,44 @@ impl Desktop {
         });
         self.startup_pending = Some(receiver);
         self.shell_status = "Checking this user's OS login registration…".into();
+    }
+    fn quit(&mut self, context: &egui::Context) {
+        self.quitting = true;
+        context.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+    /// Stops the shared Core first, then quits. If the Core refuses, the desktop stays and says why.
+    fn quit_with_core(&mut self) {
+        if self.stopping.is_some() {
+            return;
+        }
+        self.cancellation.store(true, Ordering::Release);
+        let client = self.client.clone();
+        let context = self.context.clone();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let _ = sender.send(client.stop_core());
+            context.request_repaint();
+        });
+        self.stopping = Some(receiver);
+    }
+    fn poll_stopping(&mut self, context: &egui::Context) {
+        let Some(receiver) = &self.stopping else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(())) => {
+                self.stopping = None;
+                self.quit(context);
+            }
+            Ok(Err(error)) => {
+                self.stopping = None;
+                self.results
+                    .attention(format!("The Core is still running. {error}"));
+                shell::show(context);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => self.stopping = None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
     }
     fn run_setup(&mut self, setup: Setup) {
         if self.pending.is_some() {
@@ -494,12 +535,11 @@ impl eframe::App for Desktop {
                         self.startup_request(Some(!state));
                     }
                 }
-                shell::Action::Quit => {
-                    self.quitting = true;
-                    context.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                shell::Action::Quit => self.quit(context),
+                shell::Action::QuitWithCore => self.quit_with_core(),
             }
         }
+        self.poll_stopping(context);
         if let Some(tray) = &self.tray {
             tray.startup_state(self.startup_state, self.startup_pending.is_some());
         }
@@ -869,6 +909,7 @@ impl Desktop {
         let mut startup = None;
         let mut check = false;
         let mut quit = false;
+        let mut quit_with_core = false;
         widgets::section(ui, Some("Startup"), |section| {
             section.row(|ui| {
                 widgets::row_with_trailing(
@@ -962,6 +1003,26 @@ impl Desktop {
                     |ui| quit = ui.button("Quit Huda").clicked(),
                 );
             });
+            section.row(|ui| {
+                widgets::row_with_trailing(
+                    ui,
+                    |ui| {
+                        widgets::row_title(ui, shell::QUIT_WITH_CORE);
+                        widgets::row_detail(
+                            ui,
+                            "Also ends the Core, for every program that uses it, for example before an update. AI clients start their own part of Huda; quit them to end it.",
+                        );
+                    },
+                    |ui| {
+                        quit_with_core = ui
+                            .add_enabled(
+                                self.stopping.is_none(),
+                                egui::Button::new(shell::QUIT_WITH_CORE),
+                            )
+                            .clicked();
+                    },
+                );
+            });
         });
         if let Some(enabled) = startup {
             self.startup_request(Some(enabled));
@@ -970,8 +1031,11 @@ impl Desktop {
             self.startup_request(None);
         }
         if quit {
-            self.quitting = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            let context = ui.ctx().clone();
+            self.quit(&context);
+        }
+        if quit_with_core {
+            self.quit_with_core();
         }
     }
 }

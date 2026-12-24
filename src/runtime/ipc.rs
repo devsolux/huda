@@ -57,6 +57,10 @@ struct Response {
     result: Option<Value>,
     error: Option<Error>,
 }
+/// Ends the Core. This belongs to the private transport and is no handler of `App`, so no MCP tool
+/// and no REST route reaches it, and it needs the owner's `admin` permission.
+const STOP_CORE: &str = "stop_core";
+
 /// Whether the OS secret store holds a client's credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Credential {
@@ -170,6 +174,37 @@ impl Client {
         self.remembered
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Ends the Core that serves this profile, whoever started it, and returns once it no longer
+    /// listens. Without a running Core there is nothing to do, and none is started. Transactions
+    /// that are committed stay; a request or job that still runs ends with the Core.
+    pub fn stop_core(&self) -> Result<()> {
+        let running = || match Stream::connect(&self.profile) {
+            Ok(_) => Ok(true),
+            Err(error) if error.code == "CORE_UNAVAILABLE" => Ok(false),
+            Err(error) => Err(error),
+        };
+        if !running()? {
+            return Ok(());
+        }
+        let client = Self {
+            start_on_demand: false,
+            ..self.clone()
+        };
+        match client.invoke(STOP_CORE, json!({})) {
+            Err(error) if error.code != "CORE_UNAVAILABLE" => return Err(error),
+            _ => {}
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while running()? {
+            require(
+                Instant::now() < deadline,
+                "CORE_BUSY",
+                "The Core did not stop in time; try again",
+            )?;
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
     }
     /// One exchange with the Core, under a new correlation ID and deadline.
     fn send(&self, request: &mut Value, cancelled: &Arc<AtomicBool>) -> Result<Value> {
@@ -339,13 +374,14 @@ pub fn serve_announced(
                 }
                 let clients = clients.clone();
                 let app = app.clone();
+                let shutdown = shutdown.clone();
                 std::thread::spawn(move || {
                     // Release the slot even if the handler panics; leaked slots would refuse
                     // every client and keep the Core from retiring when idle.
                     let _slot = std::mem::DropGuard::new(clients, |clients| {
                         clients.fetch_sub(1, Ordering::AcqRel);
                     });
-                    let _ = handle(app, stream);
+                    let _ = handle(app, stream, &shutdown);
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -371,7 +407,7 @@ pub fn serve_announced(
     Ok(())
 }
 
-fn handle(app: App, mut stream: Stream) -> Result<()> {
+fn handle(app: App, mut stream: Stream, shutdown: &AtomicBool) -> Result<()> {
     stream.verify_peer()?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
@@ -398,6 +434,7 @@ fn handle(app: App, mut stream: Stream) -> Result<()> {
         }
     };
     let id = envelope.correlation_id.clone();
+    let mut stopping = false;
     let result = (|| {
         identifier(&envelope.correlation_id)?;
         require(
@@ -406,6 +443,11 @@ fn handle(app: App, mut stream: Stream) -> Result<()> {
             "Core/helper versions are incompatible",
         )?;
         let caller = app.authenticate(&envelope.token, envelope.deadline_ms)?;
+        if envelope.operation == STOP_CORE {
+            caller.require("admin")?;
+            stopping = true;
+            return Ok(json!({"stopping": true}));
+        }
         let monitor = stream.try_clone()?;
         let flag = caller.cancelled.clone();
         let done = Arc::new(AtomicBool::new(false));
@@ -442,6 +484,12 @@ fn handle(app: App, mut stream: Stream) -> Result<()> {
         },
     };
     let value = serde_json::to_value(response)?;
+    if stopping {
+        // Answered first: the process may end as soon as the flag is set.
+        let answered = framing::write_frame(&mut stream, &value, crate::MAX_MESSAGE_BYTES);
+        shutdown.store(true, Ordering::Release);
+        return answered;
+    }
     if serde_json::to_vec(&value)?.len() + 1 > crate::MAX_MESSAGE_BYTES {
         return framing::write_frame(
             &mut stream,
@@ -675,6 +723,38 @@ mod serve_tests {
         server.join().unwrap().unwrap();
         assert!(!profile.socket().exists());
         assert_eq!(Store::open(profile).unwrap().epochs().unwrap().policy, 1);
+    }
+
+    #[test]
+    fn only_the_owner_stops_a_core_and_none_is_started_for_it() {
+        use crate::runtime::auth::OsSecrets;
+        let temporary = tempfile::tempdir().unwrap();
+        let profile = Profile::new(temporary.path().join("profile")).unwrap();
+        let mut store = Store::open(profile.clone()).unwrap();
+        let owner = OsSecrets::create(&profile, "owner").unwrap();
+        let mcp = OsSecrets::create(&profile, "mcp").unwrap();
+        store.bootstrap_credentials(&owner, &mcp).unwrap();
+        let app = App::new(store, Arc::new(UnavailableModel));
+        // No idle limit: only the request ends this Core.
+        let server = {
+            let profile = profile.clone();
+            std::thread::spawn(move || serve(app, profile, 0, Arc::new(AtomicBool::new(false))))
+        };
+        drop(connect(&profile));
+
+        let refused = Client::new(profile.clone(), "mcp", false)
+            .stop_core()
+            .unwrap_err();
+        assert_eq!(refused.code, "PERMISSION_DENIED");
+        let client = Client::new(profile.clone(), "owner", true);
+        client.invoke("status", json!({})).unwrap();
+
+        client.stop_core().unwrap();
+        server.join().unwrap().unwrap();
+        assert!(!profile.socket().exists());
+        // Nothing runs now, so there is nothing to stop and nothing is started to stop it.
+        client.stop_core().unwrap();
+        assert!(!profile.socket().exists());
     }
 
     #[test]

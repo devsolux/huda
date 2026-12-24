@@ -12,7 +12,10 @@ pub enum Action {
     Settings,
     Startup,
     Quit,
+    QuitWithCore,
 }
+/// Ends the desktop and the Core behind it, so nothing of Huda keeps running.
+pub const QUIT_WITH_CORE: &str = "Quit Huda and Core";
 pub struct Tray {
     _icon: TrayIcon,
     events: Receiver<Action>,
@@ -26,6 +29,7 @@ impl Tray {
         let ask = MenuItem::with_id("ask", "Ask Huda", true, None);
         let startup = CheckMenuItem::with_id("startup", "Launch at login", false, false, None);
         let quit = MenuItem::with_id("quit", "Quit Huda", true, None);
+        let quit_with_core = MenuItem::with_id("quit-with-core", QUIT_WITH_CORE, true, None);
         menu.append_items(&[
             &show,
             &ask,
@@ -33,6 +37,7 @@ impl Tray {
             &startup,
             &PredefinedMenuItem::separator(),
             &quit,
+            &quit_with_core,
         ])
         .map_err(|_| Error::new("TRAY_UNAVAILABLE", "Cannot create the desktop tray menu"))?;
         let pixels =
@@ -76,6 +81,7 @@ impl Tray {
                 "settings" => Action::Settings,
                 "startup" => Action::Startup,
                 "quit" => Action::Quit,
+                "quit-with-core" => Action::QuitWithCore,
                 _ => return,
             };
             let _ = sender.try_send(action);
