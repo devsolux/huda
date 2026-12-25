@@ -35,6 +35,8 @@
   - An empty area says what will appear in it, and a new profile starts with its setup in the middle of
     Relation Space.
   - The macOS menu bar has the menus View, with the eight areas, and Window.
+- The version in the source is 1.0.0 again. The published releases 1.0.0 to 1.4.0 stay as they are, and
+  `make release-check` refuses a version that is not higher than them.
 - **Linux: an AppImage replaces the `.deb`.** It runs on every system with glibc 2.39 or newer and
   needs no installation. Without an argument it opens the desktop, and with one it is the `huda`
   command, for example `Huda.AppImage mcp stdio`. Remove the old package with
