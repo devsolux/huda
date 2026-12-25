@@ -2,9 +2,9 @@
 
 ## Prerequisites and reproducibility
 
-Rust 1.101.0, a native C/C++ compiler, Python 3.13 or later, and one reviewed real Cargo.lock are required. SQLite is bundled. The desktop is egui/eframe 0.38.1 with glow and the clipboard, tray-icon 0.28.0 and auto-launch 0.6.1. The core/headless feature path does not require either desktop integration. Builds never download a model or register login startup.
+Rust 1.101.0, a native C/C++ compiler, Python 3.13 or later, and one reviewed real Cargo.lock are required. SQLite is bundled. The desktop is egui/eframe 0.38.1 with glow and the clipboard, tray-icon 0.29.0 and auto-launch 0.6.1. The core/headless feature path does not require either desktop integration. Builds never download a model or register login startup.
 
-The repository carries the `Cargo.lock` resolved from scratch by Cargo 1.100.1 for the 2026-12-04 dependency upgrade and updated with `cargo update` on 2026-12-11 and 2026-12-22. Every build uses it with `--locked`, and no workflow updates dependencies. Review `cargo tree --locked`, license obligations and advisories before a release (`cargo audit` found no vulnerability on 2026-12-22, and three unmaintained-crate warnings).
+The repository carries the `Cargo.lock` resolved from scratch by Cargo 1.100.1 for the 2026-12-04 dependency upgrade and updated with `cargo update` on 2026-12-11, 2026-12-22 and 2026-12-25. Every build uses it with `--locked`, and no workflow updates dependencies. Review `cargo tree --locked`, license obligations and advisories before a release (`cargo audit` found no vulnerability on 2026-12-22, and three unmaintained-crate warnings).
 
 The tree is formatted with the pinned toolchain, and Clippy is strict (`-D warnings`) for all targets and features; no tests are weakened to claim success. How the checks run, how a release is made and signed, and what its files are called is in [releases and checks](release.md).
 

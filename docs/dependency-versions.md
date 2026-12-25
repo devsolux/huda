@@ -29,7 +29,7 @@ after the [2026-12-11 update](#2026-12-11-update) and the
 |---|---|---|
 | Rust | 1.101.0, edition 2024 | https://doc.rust-lang.org/std/ |
 | auto-launch | 0.6.1 | https://docs.rs/auto-launch/latest/auto_launch/ |
-| tray-icon | 0.28.0 | https://docs.rs/tray-icon/latest/tray_icon/ |
+| tray-icon | 0.29.0 | https://docs.rs/tray-icon/latest/tray_icon/ |
 | eframe/egui | 0.38.1, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.1/eframe/trait.App.html |
 | sys-locale / unicode-bidi | 0.3.2 / 0.3.18, desktop only | https://docs.rs/sys-locale/latest/sys_locale/ · https://docs.rs/unicode-bidi/latest/unicode_bidi/ |
 | ICU4X: icu_locale_core, icu_plurals, icu_decimal | 2.4.0, desktop only | https://docs.rs/icu_plurals/latest/icu_plurals/ · https://docs.rs/icu_decimal/latest/icu_decimal/ |
@@ -58,9 +58,9 @@ for native architecture, not merely an unqualified `-latest` string.
 Exact dependency pins satisfy the requested minimum auto-launch/tray versions while avoiding
 unreviewed future breaking changes. The optional `code-adapter` grammars are **not required by
 the shipped desktop feature set**; they use compatible ranges at their current release lines:
-javascript, go, python and css 0.25.0, c 0.24.2, php 0.25.2, bash 0.25.1, swift 0.7.4,
+javascript, go, python and css 0.25.0, c 0.24.2, php 0.26.0, bash 0.25.1, swift 0.7.4,
 markdown 0.5.4, dart-orchard 0.7.1, typescript 0.23.2, rust 0.24.2, java 0.23.5, cpp 0.23.4,
-html 0.23.2, c-sharp 0.25.0, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
+html 0.23.2, c-sharp 0.25.1, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
 `anyhow` retain compatible ranges which the real lock must resolve. The package/MCP/OpenAPI/schema version contracts are
 not dependency-update knobs: MCP 2026-07-28 and OpenAPI 3.1.2. The product version is in `Cargo.toml`.
 
@@ -821,3 +821,36 @@ lock unchanged:
   They need less than one second of processor time, and passed with the same limits once the load fell.
 - `make ci`, `make security` and `make audit` did not run. Windows, Intel macOS and Linux x86_64 were
   not built.
+
+## 2026-12-25 dependency update
+
+`cargo update` on the committed lock with Rust 1.101.0: 18 packages move, none is added or removed (574
+entries, `cargo metadata --locked` clean). Every other direct dependency was already at its latest
+release.
+
+**Direct pins and ranges.**
+- **tray-icon** 0.28.0 → 0.29.0: a click event gains `activation_token`, which only the Linux backend
+  fills. A Wayland program can raise its own window with it. Huda matches the event with `..`, and eframe
+  takes no such token for a window that is already open, so Huda does not use it. muda stays 0.22.3 and
+  ksni 0.3.9.
+- **tree-sitter-php** 0.25.2 → 0.26.0, for the optional `code-adapter`: fixes for interpolation, heredoc
+  and nowdoc, and for keywords as names. It keeps the names of its public nodes and needs Rust 1.90.
+- **tree-sitter-c-sharp** 0.25.0 → 0.25.1: fixes for `async` as an argument, patterns, casts, pointers
+  and format clauses.
+- The syntax trees of a PHP and a C# sample were compared between the versions. Every difference is a
+  fix: the PHP sample had two errors and now has none, and a C# call that passes a variable named `async`
+  is a call again. A named argument `async: 2` is still an error inside its call.
+
+**Other locked packages.** clipboard-win 5.5.1, pxfm 0.2.3, siphasher 1.0.6, thiserror 2.0.24, uuid
+1.30.0, zune-core 0.5.6, zune-jpeg 0.5.19, and the wasm-bindgen family, js-sys and web-sys, which no
+shipped target compiles.
+
+**Verification** with this lock and Rust 1.101.0:
+- On native `aarch64-apple-darwin`: strict Clippy with all features, the all-feature tests (536 library,
+  99 desktop and 16 integration) and the release build of `huda` and `huda-desktop`.
+- In the `linux/arm64` container: strict Clippy with all features and the all-feature tests (536 library,
+  99 desktop and 6 integration).
+- For `x86_64-pc-windows-msvc`: strict Clippy with stand-ins for the C compiler. Nothing was linked or
+  run there. Intel macOS and Linux x86_64 were not built.
+- The tray icon was not clicked on any system. `make ci`, `make security` and `make audit` did not run, so
+  the lock was not checked for advisories.

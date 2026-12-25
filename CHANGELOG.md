@@ -56,10 +56,12 @@
 - The copyright notice is `Copyright (c) DevSolux (www.devsolux.com)`, without a year, in
   `LICENSE`, both About panels, the macOS bundle and the Windows file details. The license is
   still MIT.
-- Dependencies are at their current releases: egui 0.38.1, toml_edit 0.25.22, tree-sitter 0.27.3,
-  the C# grammar 0.25.0 and the compatible updates under them, among them rustls 0.23.49 and
-  aws-lc-rs 1.20.0. The release workflow installs cosign v3.1.7. See
-  `docs/dependency-versions.md`, 2026-12-22 update.
+- Dependencies are at their current releases: egui 0.38.1, tray-icon 0.29.0, toml_edit 0.25.22,
+  tree-sitter 0.27.3, the C# grammar 0.25.1, the PHP grammar 0.26.0 and the compatible updates under
+  them, among them rustls 0.23.49 and aws-lc-rs 1.20.0. The release workflow installs cosign v3.1.7.
+  See `docs/dependency-versions.md`, 2026-12-22 update and 2026-12-25 dependency update.
+- The optional code adapter reads more PHP and C# without an error, for example a trailing comma in a
+  PHP group `use` and a C# call that passes a variable named `async`.
 - Huda is built with Rust 1.101.0. Building it from source needs Rust 1.101 or newer. See
   `docs/dependency-versions.md`, 2026-12-25 Rust 1.101.0.
 - The optional code adapter publishes a C# union as a struct with its members, and reads C# whose

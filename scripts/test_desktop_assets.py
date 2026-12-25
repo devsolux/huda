@@ -90,7 +90,7 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertTrue(data["dependencies"]["auto-launch"]["optional"])
         self.assertTrue(data["dependencies"]["tray-icon"]["optional"])
         self.assertEqual(data["dependencies"]["auto-launch"]["version"], "=0.6.1")
-        self.assertEqual(data["dependencies"]["tray-icon"]["version"], "=0.28.0")
+        self.assertEqual(data["dependencies"]["tray-icon"]["version"], "=0.29.0")
         for name, version in {"sys-locale": "0.3.2", "icu_locale_core": "2.4.0", "icu_plurals": "2.4.0",
                               "icu_decimal": "2.4.0", "unicode-bidi": "0.3.18"}.items():
             self.assertTrue(data["dependencies"][name]["optional"], name)
