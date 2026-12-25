@@ -95,6 +95,7 @@ OPENED_LIBRARIES = (
     "libXrandr.so.2", "libxkbcommon.so.0", "libxkbcommon-x11.so.0",
     "libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1")
 KEYBOARD_LAYOUTS = "/usr/share/X11/xkb"
+FONT_LICENSE = "assets/fonts/NotoSansArabic-OFL.txt"
 # glibc belongs to the system. So do the graphics drivers, which nothing here links.
 GLIBC = re.compile(r"(ld-linux.*|linux-vdso|lib(c|m|dl|rt|pthread|resolv|util))\.so\.\d+")
 
@@ -177,6 +178,11 @@ def program_names(target: str) -> tuple[str, str]:
     return f"huda{suffix}", f"huda-desktop{suffix}"
 
 
+def languages(root: Path = ROOT) -> list[str]:
+    """The languages of the desktop: English, which is in the source, and each catalog."""
+    return ["en", *sorted(path.stem for path in (root / "desktop/i18n").glob("*.json"))]
+
+
 def legal_and_build_info(destination: Path, target: str, root: Path = ROOT, *,
                          signing: str = "none") -> None:
     """`signing` is the signature of the operating system: a case of MAC_SIGNING, "authenticode"
@@ -220,6 +226,7 @@ def stage_mac(stage: Path, binaries: Path, target: str, root: Path = ROOT, *,
     plist = {"CFBundleName": info["name"], "CFBundleDisplayName": info["name"],
              "CFBundleIdentifier": info["id"], "CFBundleExecutable": "huda-desktop",
              "CFBundleIconFile": "huda.icns", "CFBundlePackageType": "APPL",
+             "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": languages(root),
              "CFBundleShortVersionString": info["version"], "CFBundleVersion": info["version"],
              "LSMinimumSystemVersion": MINIMUM_MACOS, "NSHighResolutionCapable": True,
              "NSHumanReadableCopyright": copyright_line(root),
@@ -496,6 +503,8 @@ def stage_linux(stage: Path, binaries: Path, target: str, root: Path = ROOT,
             if (file := Path(line)).is_file() and line.startswith((f"{KEYBOARD_LAYOUTS}/", "/usr/share/doc/xkb-data/c")):
                 copy_file(file, stage / line.lstrip("/"))
     legal_and_build_info(stage / "usr/share/doc/huda", target, root)
+    # Only the Linux desktop carries this font, so only the AppImage carries its license.
+    copy_file(root / FONT_LICENSE, stage / "usr/share/doc/huda" / Path(FONT_LICENSE).name)
     copy_file(root / "packaging/linux/AppRun", stage / "AppRun", executable=True)
     copy_file(root / f"packaging/linux/{info['id']}.desktop", stage / f"{info['id']}.desktop")
     # The window icon is compiled in. This one is for the file itself and its menu entry.

@@ -30,4 +30,6 @@ SOFTWARE.
 
 The application icon artwork, `assets/icons/source.png`, was generated with Higgsfield (GPT Image 2.5). `assets/icons/manifest.json` records the job and prompt.
 
+The Linux desktop contains the font Noto Sans Arabic 2.012, `assets/fonts/NotoSansArabic.ttf`, unchanged, with SHA-256 `63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e`. It is under the SIL Open Font License 1.1, in `assets/fonts/NotoSansArabic-OFL.txt`, which the AppImage carries as `usr/share/doc/huda/NotoSansArabic-OFL.txt`. On macOS and Windows the desktop uses the system's Arabic font.
+
 Third-party dependencies are pinned by the committed `Cargo.lock`. This notice is not a completed dependency-license audit or generated SBOM.

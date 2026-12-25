@@ -91,6 +91,23 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertTrue(data["dependencies"]["tray-icon"]["optional"])
         self.assertEqual(data["dependencies"]["auto-launch"]["version"], "=0.6.1")
         self.assertEqual(data["dependencies"]["tray-icon"]["version"], "=0.28.0")
+        for name, version in {"sys-locale": "0.3.2", "icu_locale_core": "2.4.0", "icu_plurals": "2.4.0",
+                              "icu_decimal": "2.4.0", "unicode-bidi": "0.3.18"}.items():
+            self.assertTrue(data["dependencies"][name]["optional"], name)
+            self.assertEqual(data["dependencies"][name]["version"], f"={version}")
+            self.assertIn(f"dep:{name}", data["features"]["desktop"])
+
+    def test_the_arabic_font_is_the_one_the_notice_names(self):
+        digest = hashlib.sha256((ROOT / "assets/fonts/NotoSansArabic.ttf").read_bytes()).hexdigest()
+        notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        self.assertIn(digest, notice)
+        self.assertIn("SIL OPEN FONT LICENSE", (ROOT / package.FONT_LICENSE).read_text(encoding="utf-8"))
+
+    def test_the_menu_entry_speaks_every_language_of_the_desktop(self):
+        entry = (ROOT / "packaging/linux/com.devsolux.huda.desktop").read_text(encoding="utf-8")
+        self.assertEqual(package.languages(), ["en", "ar", "de", "es", "fr", "tr"])
+        for language in package.languages()[1:]:
+            self.assertIn(f"\nComment[{language}]=", entry)
 
     def test_dev_help_has_no_native_prerequisite_side_effect(self):
         bash = shutil.which("bash")
@@ -124,6 +141,8 @@ class PackageLayoutTests(unittest.TestCase):
         (self.root / "Cargo.lock").write_text("# SYNTHETIC PACKAGE-LAYOUT TEST FIXTURE ONLY\n")
         shutil.copytree(ROOT / "assets/icons", self.root / "assets/icons")
         shutil.copytree(ROOT / "packaging/linux", self.root / "packaging/linux")
+        shutil.copytree(ROOT / "assets/fonts", self.root / "assets/fonts")
+        shutil.copytree(ROOT / "desktop/i18n", self.root / "desktop/i18n")
         self.binaries = self.base / "binaries"
         self.binaries.mkdir()
 
@@ -143,6 +162,8 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(info["CFBundleIdentifier"], "com.devsolux.huda")
         self.assertEqual(info["CFBundleShortVersionString"], package.metadata()["version"])
         self.assertEqual(info["CFBundleExecutable"], "huda-desktop")
+        self.assertEqual(info["CFBundleDevelopmentRegion"], "en")
+        self.assertEqual(info["CFBundleLocalizations"], ["en", "ar", "de", "es", "fr", "tr"])
         self.assertTrue((app / "Contents/MacOS/huda").is_file())
         self.assertTrue((app / "Contents/Resources/huda.icns").is_file())
         self.assertNotIn("LSUIElement", info)  # ordinary recoverable desktop, not hidden-only agent
@@ -228,7 +249,8 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(files, [
             ".DirIcon", "AppRun", "com.devsolux.huda.desktop", "com.devsolux.huda.png",
             "usr/bin/huda", "usr/bin/huda-desktop", "usr/share/doc/huda/Cargo.lock",
-            "usr/share/doc/huda/LICENSE", "usr/share/doc/huda/NOTICE.md", "usr/share/doc/huda/build-info.json"])
+            "usr/share/doc/huda/LICENSE", "usr/share/doc/huda/NOTICE.md",
+            "usr/share/doc/huda/NotoSansArabic-OFL.txt", "usr/share/doc/huda/build-info.json"])
         self.assertTrue(os.access(stage / "AppRun", os.X_OK))
         entry = (stage / "com.devsolux.huda.desktop").read_text(encoding="utf-8")
         self.assertIn("\nStartupWMClass=com.devsolux.huda\n", entry)

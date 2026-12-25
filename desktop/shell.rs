@@ -1,4 +1,5 @@
 //! Native tray lifetime and window actions, owned only by the desktop/main thread.
+use crate::i18n::{Locale, messages as m};
 use eframe::egui;
 use huda::error::{Error, Result};
 use std::sync::Arc;
@@ -14,22 +15,27 @@ pub enum Action {
     Quit,
     QuitWithCore,
 }
-/// Ends the desktop and the Core behind it, so nothing of Huda keeps running.
-pub const QUIT_WITH_CORE: &str = "Quit Huda and Core";
 pub struct Tray {
     _icon: TrayIcon,
     events: Receiver<Action>,
+    show: MenuItem,
+    ask: MenuItem,
     startup: CheckMenuItem,
+    quit: MenuItem,
+    /// Ends the desktop and the Core behind it, so nothing of Huda keeps running.
+    quit_with_core: MenuItem,
 }
 impl Tray {
     /// Call only from App::logic after the native event loop is running (especially macOS).
-    pub fn create(context: &egui::Context) -> Result<Self> {
+    pub fn create(context: &egui::Context, locale: &Locale) -> Result<Self> {
         let menu = Menu::new();
-        let show = MenuItem::with_id("show", "Show Huda", true, None);
-        let ask = MenuItem::with_id("ask", "Ask Huda", true, None);
-        let startup = CheckMenuItem::with_id("startup", "Launch at login", false, false, None);
-        let quit = MenuItem::with_id("quit", "Quit Huda", true, None);
-        let quit_with_core = MenuItem::with_id("quit-with-core", QUIT_WITH_CORE, true, None);
+        let show = MenuItem::with_id("show", locale.get(&m::MENU_SHOW), true, None);
+        let ask = MenuItem::with_id("ask", locale.get(&m::ASK_TITLE), true, None);
+        let startup =
+            CheckMenuItem::with_id("startup", locale.get(&m::MENU_LOGIN), false, false, None);
+        let quit = MenuItem::with_id("quit", locale.get(&m::QUIT), true, None);
+        let quit_with_core =
+            MenuItem::with_id("quit-with-core", locale.get(&m::QUIT_WITH_CORE), true, None);
         menu.append_items(&[
             &show,
             &ask,
@@ -90,8 +96,20 @@ impl Tray {
         Ok(Self {
             _icon: icon,
             events,
+            show,
+            ask,
             startup,
+            quit,
+            quit_with_core,
         })
+    }
+    /// Shows the menu in another language, keeping the state of its items.
+    pub fn relabel(&self, locale: &Locale) {
+        self.show.set_text(locale.get(&m::MENU_SHOW));
+        self.ask.set_text(locale.get(&m::ASK_TITLE));
+        self.startup.set_text(locale.get(&m::MENU_LOGIN));
+        self.quit.set_text(locale.get(&m::QUIT));
+        self.quit_with_core.set_text(locale.get(&m::QUIT_WITH_CORE));
     }
     pub fn drain(&self) -> Vec<Action> {
         self.events.try_iter().collect()
@@ -116,8 +134,9 @@ pub struct AppMenu {
     _menu: Menu,
 }
 impl AppMenu {
-    /// Call only from App::logic, once the native event loop is running.
-    pub fn create() -> Result<Option<Self>> {
+    /// Call only from App::logic, once the native event loop is running, and again to replace the
+    /// menu with one in another language.
+    pub fn create(locale: &Locale) -> Result<Option<Self>> {
         #[cfg(target_os = "macos")]
         {
             use tray_icon::menu::{AboutMetadata, Submenu, accelerator::Accelerator};
@@ -127,12 +146,12 @@ impl AppMenu {
                 version: Some(huda::VERSION.to_owned()),
                 short_version: Some(huda::VERSION.to_owned()),
                 copyright: Some(huda::COPYRIGHT.to_owned()),
-                credits: Some(huda::DESCRIPTION.to_owned()),
+                credits: Some(locale.known(huda::DESCRIPTION).to_owned()),
                 ..Default::default()
             };
             let settings = MenuItem::with_id(
                 "settings",
-                "Settings…",
+                locale.get(&m::MENU_SETTINGS),
                 true,
                 "CmdOrCtrl+Comma".parse::<Accelerator>().ok(),
             );
@@ -140,17 +159,17 @@ impl AppMenu {
                 huda::APP_NAME,
                 true,
                 &[
-                    &PredefinedMenuItem::about(Some("About Huda"), Some(about)),
+                    &PredefinedMenuItem::about(Some(locale.get(&m::MENU_ABOUT)), Some(about)),
                     &PredefinedMenuItem::separator(),
                     &settings,
                     &PredefinedMenuItem::separator(),
-                    &PredefinedMenuItem::services(None),
+                    &PredefinedMenuItem::services(Some(locale.get(&m::MENU_SERVICES))),
                     &PredefinedMenuItem::separator(),
-                    &PredefinedMenuItem::hide(Some("Hide Huda")),
-                    &PredefinedMenuItem::hide_others(None),
-                    &PredefinedMenuItem::show_all(None),
+                    &PredefinedMenuItem::hide(Some(locale.get(&m::MENU_HIDE))),
+                    &PredefinedMenuItem::hide_others(Some(locale.get(&m::MENU_HIDE_OTHERS))),
+                    &PredefinedMenuItem::show_all(Some(locale.get(&m::MENU_SHOW_ALL))),
                     &PredefinedMenuItem::separator(),
-                    &PredefinedMenuItem::quit(Some("Quit Huda")),
+                    &PredefinedMenuItem::quit(Some(locale.get(&m::QUIT))),
                 ],
             )
             .map_err(failed)?;
@@ -160,6 +179,7 @@ impl AppMenu {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            let _ = locale;
             Ok(None)
         }
     }

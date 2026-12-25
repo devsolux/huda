@@ -1,22 +1,236 @@
 //! The controls Huda repeats: a grouped section of rows, status that never relies on color alone,
 //! buttons with one meaning each, and a small vector icon set that shares one stroke.
 use crate::theme::{self, CORNER, Palette, SECTION_CORNER};
+use crate::{bidi, i18n};
 use eframe::egui::{
-    self, Color32, CornerRadius, Frame, Margin, Pos2, Rect, Response, RichText, Sense, Shape,
-    Stroke, Ui, Vec2, Widget, WidgetInfo,
-    accesskit::{Live, Role},
+    self, Align, Atom, Button, Color32, CornerRadius, Frame, IntoAtoms, Layout, Margin, Pos2, Rect,
+    RectAlign, Response, RichText, Sense, Shape, Stroke, Ui, Vec2, Widget, WidgetInfo, WidgetText,
+    accesskit::{HasPopup, Live, Role},
     pos2, vec2,
 };
 
-/// Sections end short of a scroll area's edge, where its bar appears over the content.
-pub fn leave_room_for_scrollbar(ui: &mut Ui) {
-    ui.set_max_width(ui.available_width() - 12.0);
+pub fn is_rtl(context: &egui::Context) -> bool {
+    i18n::of(context).is_rtl()
+}
+
+/// Rows from top to bottom that start at the edge the language starts from. `Ui::horizontal`
+/// inside it runs the same way, so a view is written once for both directions.
+pub fn column(context: &egui::Context) -> Layout {
+    Layout::top_down(if is_rtl(context) {
+        Align::Max
+    } else {
+        Align::Min
+    })
+}
+
+/// A row that fills from the edge where the language ends a line.
+pub fn from_end(context: &egui::Context) -> Layout {
+    if is_rtl(context) {
+        Layout::left_to_right(Align::Center)
+    } else {
+        Layout::right_to_left(Align::Center)
+    }
+}
+
+/// The menu a button opens, under it and starting at the same edge.
+pub fn menu(button: &Response) -> egui::Popup<'_> {
+    let (align, side) = if is_rtl(&button.ctx) {
+        (Align::Max, RectAlign::BOTTOM_END)
+    } else {
+        (Align::Min, RectAlign::BOTTOM_START)
+    };
+    egui::Popup::menu(button)
+        .align(side)
+        .layout(Layout::top_down_justified(align))
+}
+
+/// Text to read. Every label goes through here, so that Arabic is set right wherever it appears.
+pub fn label(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
+    ui.add(prepared(bidi::text(ui, text)))
+}
+
+/// A label in one row, cut with an ellipsis where the space ends.
+pub fn short_label(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
+    let full = text.into();
+    let words = bidi::plain(full.text());
+    let text = bidi::shortened(ui, full);
+    let cut = matches!(&text, WidgetText::Galley(galley) if galley.rows.iter().any(|row| row.text().contains('…')));
+    let response = ui.add(prepared(text).truncate());
+    if cut {
+        hint(response, &words)
+    } else {
+        response
+    }
+}
+
+fn prepared(text: WidgetText) -> egui::Label {
+    // egui selects text from left to right only, so what `bidi` has set is not selectable.
+    match text {
+        WidgetText::Galley(_) => egui::Label::new(text).selectable(false),
+        text => egui::Label::new(text),
+    }
+}
+
+/// An ordinary button.
+pub fn button(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
+    let text = bidi::line(ui, text);
+    ui.add(Button::new(text))
+}
+
+pub fn button_enabled(ui: &mut Ui, enabled: bool, text: &str) -> Response {
+    let text = bidi::line(ui, text);
+    ui.add_enabled(enabled, Button::new(text))
+}
+
+/// One of several views or choices.
+pub fn choice(ui: &mut Ui, selected: bool, text: impl Into<WidgetText>) -> Response {
+    let text = bidi::line(ui, text);
+    ui.add(Button::selectable(selected, text))
+}
+
+/// A name shown beside a control on hover.
+pub fn hint(response: Response, text: &str) -> Response {
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.with_layout(column(ui.ctx()), |ui| label(ui, text));
+    })
+}
+
+/// A checkbox and the sentence it agrees to, which may take several rows.
+pub fn checkbox(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
+    if !is_rtl(ui.ctx()) {
+        return ui.checkbox(on, text);
+    }
+    // egui's own checkbox has its box at the left, whichever way the row runs.
+    ui.horizontal(|ui| {
+        let mut response = ui.add(egui::Checkbox::without_text(on));
+        labelled(&response, text);
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        let sentence = prepared(bidi::text(ui, text)).sense(Sense::click());
+        let sentence = ui.add(sentence);
+        // The box has the sentence as its name, so it is not read twice.
+        ui.ctx()
+            .accesskit_node_builder(sentence.id, |node| node.set_hidden());
+        if sentence.clicked() {
+            on.toggle();
+            response.mark_changed();
+        }
+        response
+    })
+    .inner
+}
+
+/// How much of a picker's list is in sight at once.
+const MENU_ROWS: f32 = 8.0;
+
+/// A button that shows the current choice and opens the others as a menu.
+pub fn picker<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    id: &str,
+    name: &str,
+    width: f32,
+    value: &mut T,
+    options: &[(T, String)],
+) -> Response {
+    let rtl = is_rtl(ui.ctx());
+    let current = options
+        .iter()
+        .find(|(option, _)| option == value)
+        .map_or("", |(_, text)| text.as_str());
+    let color = theme::palette(ui.ctx()).secondary;
+    let chevron = Atom::paint(vec2(10.0, 10.0), move |ui, args| {
+        let center = args.rect.center();
+        ui.painter().line(
+            vec![
+                center + vec2(-3.5, -1.8),
+                center + vec2(0.0, 1.8),
+                center + vec2(3.5, -1.8),
+            ],
+            Stroke::new(1.4, color),
+        );
+    });
+    let text = bidi::line(ui, current);
+    let atoms = if rtl {
+        (chevron, Atom::grow(), text).into_atoms()
+    } else {
+        (text, Atom::grow(), chevron).into_atoms()
+    };
+    let response = ui
+        .push_id(id, |ui| {
+            ui.add(Button::new(atoms).min_size(vec2(width, ui.spacing().interact_size.y)))
+        })
+        .inner;
+    let opening = response.clicked();
+    let popup = menu(&response).width(response.rect.width()).show(|ui| {
+        ui.set_min_width(ui.available_width());
+        // A short list shows every option; a long one scrolls.
+        let row = ui.spacing().interact_size.y + 2.0 * ui.spacing().item_spacing.y;
+        egui::ScrollArea::vertical()
+            .max_height(MENU_ROWS * row)
+            .show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                let mut chosen = None;
+                for (option, text) in options {
+                    let current = option == value;
+                    let entry = choice(ui, current, text.as_str());
+                    if current && opening {
+                        entry.scroll_to_me(None);
+                        // From here the arrow keys reach the options above and below.
+                        if response.has_focus() {
+                            entry.request_focus();
+                        }
+                    }
+                    if entry.clicked() {
+                        chosen = Some(option.clone());
+                        // egui closes a menu for a pointer only. A keyboard goes on from the
+                        // picker, not from an entry that is gone.
+                        ui.close();
+                        if entry.has_focus() {
+                            response.request_focus();
+                        }
+                    }
+                }
+                chosen
+            })
+            .inner
+    });
+    let open = popup.is_some();
+    let mut response = response;
+    if let Some(chosen) = popup.and_then(|popup| popup.inner)
+        && chosen != *value
+    {
+        *value = chosen;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        let mut info = WidgetInfo::new(Role::ComboBox);
+        info.enabled = ui.is_enabled();
+        info.current_text_value = Some(bidi::plain(current));
+        info
+    });
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        node.set_label(name.to_owned());
+        node.set_has_popup(HasPopup::Menu);
+        node.set_expanded(open);
+    });
+    response
+}
+
+/// Content that ends short of a scroll area's right edge, where its bar appears over it.
+pub fn beside_scrollbar<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let margin = Margin {
+        right: 12,
+        ..Margin::ZERO
+    };
+    Frame::new().inner_margin(margin).show(ui, content).inner
 }
 
 /// The title and one line that say what an area is for.
 pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
-    as_heading(&ui.heading(title), 1);
-    ui.label(RichText::new(subtitle).color(theme::palette(ui.ctx()).secondary));
+    let heading = label(ui, RichText::new(title).heading());
+    as_heading(&heading, 1);
+    let color = theme::palette(ui.ctx()).secondary;
+    label(ui, RichText::new(subtitle).color(color));
     ui.add_space(12.0);
 }
 
@@ -25,7 +239,8 @@ pub fn section<R>(ui: &mut Ui, title: Option<&str>, body: impl FnOnce(&mut Secti
     let palette = theme::palette(ui.ctx());
     if let Some(title) = title {
         ui.add_space(6.0);
-        let heading = ui.label(
+        let heading = label(
+            ui,
             RichText::new(title)
                 .font(theme::section_title())
                 .color(palette.secondary),
@@ -96,27 +311,23 @@ pub fn row_with_trailing(
     let id = ui.next_auto_id().with("row-size");
     let known: RowSize = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
     let width = ui.available_width();
-    let column = (width - known.trailing.x - GAP).max(0.0);
+    let text_width = (width - known.trailing.x - GAP).max(0.0);
     let row_height = known.trailing.y.max(known.leading_height);
     let measured = ui
         .horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let text = ui
-                .allocate_ui_with_layout(
-                    vec2(column, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(column);
-                        ui.add_space((row_height - known.leading_height) / 2.0);
-                        let top = ui.cursor().top();
-                        leading(ui);
-                        ui.cursor().top() - top
-                    },
-                )
+                .allocate_ui_with_layout(vec2(text_width, 0.0), column(ui.ctx()), |ui| {
+                    ui.set_width(text_width);
+                    ui.add_space((row_height - known.leading_height) / 2.0);
+                    let top = ui.cursor().top();
+                    leading(ui);
+                    ui.cursor().top() - top
+                })
                 .inner;
             ui.add_space((ui.available_width() - known.trailing.x).max(0.0));
             let controls = ui
-                .vertical(|ui| {
+                .with_layout(column(ui.ctx()), |ui| {
                     ui.add_space((row_height - known.trailing.y) / 2.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -141,21 +352,30 @@ pub fn row_with_trailing(
 
 /// A row title, the macOS Body role in its emphasized weight.
 pub fn row_title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(egui::FontId::new(13.0, theme::medium())));
+    label(
+        ui,
+        RichText::new(text).font(egui::FontId::new(13.0, theme::medium())),
+    );
 }
 
 /// A row's supporting line.
 pub fn row_detail(ui: &mut Ui, text: &str) {
     if !text.is_empty() {
         let color = theme::palette(ui.ctx()).secondary;
-        ui.label(RichText::new(text).font(theme::subheadline()).color(color));
+        label(
+            ui,
+            RichText::new(text).font(theme::subheadline()).color(color),
+        );
     }
 }
 
 /// A supporting line that needs attention, at the size of the row it belongs to.
 pub fn row_caution(ui: &mut Ui, tone: Tone, text: &str) {
     let color = tone_color(tone, theme::palette(ui.ctx()));
-    ui.label(RichText::new(text).font(theme::subheadline()).color(color));
+    label(
+        ui,
+        RichText::new(text).font(theme::subheadline()).color(color),
+    );
 }
 
 /// What a status means, carried by a shape and a word as well as a color.
@@ -223,7 +443,10 @@ pub fn status(ui: &mut Ui, tone: Tone, text: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         status_glyph(ui, tone, color);
-        ui.label(RichText::new(text).font(theme::subheadline()).color(color));
+        label(
+            ui,
+            RichText::new(text).font(theme::subheadline()).color(color),
+        );
     });
 }
 
@@ -237,7 +460,7 @@ pub fn notice(ui: &mut Ui, tone: Tone, text: &str) {
     } else {
         tone_color(tone, palette)
     };
-    let response = ui.label(RichText::new(text).color(color));
+    let response = label(ui, RichText::new(text).color(color));
     let urgent = tone == Tone::Problem;
     response.ctx.accesskit_node_builder(response.id, |node| {
         node.set_role(if urgent { Role::Alert } else { Role::Status });
@@ -252,7 +475,7 @@ pub fn notice(ui: &mut Ui, tone: Tone, text: &str) {
 /// A name for a control whose text alone would not say what it does, or that has no text.
 pub fn labelled(response: &Response, name: &str) {
     response.ctx.accesskit_node_builder(response.id, |node| {
-        node.set_label(name.to_owned());
+        node.set_label(bidi::plain(name));
     });
 }
 
@@ -265,8 +488,9 @@ fn as_heading(response: &Response, level: usize) {
 }
 
 fn filled_button(ui: &mut Ui, text: &str, fill: Color32, on_fill: Color32) -> Response {
+    let text = bidi::line(ui, RichText::new(text).color(on_fill));
     ui.add(
-        egui::Button::new(RichText::new(text).color(on_fill))
+        Button::new(text)
             .fill(fill)
             .stroke(Stroke::NONE)
             .corner_radius(CornerRadius::same(CORNER)),
@@ -326,6 +550,8 @@ impl Widget for Switch<'_> {
                 Stroke::new(1.0, palette.separator),
                 egui::StrokeKind::Inside,
             );
+            // On is toward the end of the row, which is the left in a right-to-left language.
+            let moved = if is_rtl(ui.ctx()) { 1.0 - moved } else { moved };
             let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), moved);
             ui.painter()
                 .circle_filled(pos2(x, rect.center().y), radius - 2.0, palette.on_accent);
@@ -433,6 +659,7 @@ pub fn sidebar_row(
     compact: bool,
 ) -> Response {
     let palette = theme::palette(ui.ctx());
+    let rtl = is_rtl(ui.ctx());
     let height = 28.0;
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
@@ -446,6 +673,14 @@ pub fn sidebar_row(
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, CORNER, fill);
+        // A distance from the edge the language starts from.
+        let from_start = |distance: f32| {
+            if rtl {
+                rect.right() - distance
+            } else {
+                rect.left() + distance
+            }
+        };
         if response.has_focus() {
             ui.painter().rect_stroke(
                 rect,
@@ -456,13 +691,13 @@ pub fn sidebar_row(
         }
         if selected {
             let bar =
-                Rect::from_center_size(pos2(rect.left() + 1.5, rect.center().y), vec2(3.0, 14.0));
+                Rect::from_center_size(pos2(from_start(1.5), rect.center().y), vec2(3.0, 14.0));
             ui.painter().rect_filled(bar, 1.5, palette.crossbar);
         }
         let icon_box = if compact {
             Rect::from_center_size(rect.center(), vec2(16.0, 16.0))
         } else {
-            Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(16.0, 16.0))
+            Rect::from_center_size(pos2(from_start(20.0), rect.center().y), vec2(16.0, 16.0))
         };
         let color = if selected {
             palette.text
@@ -471,17 +706,19 @@ pub fn sidebar_row(
         };
         draw_icon(ui, icon, icon_box, color);
         if !compact {
-            ui.painter().text(
-                pos2(rect.left() + 38.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                label,
-                egui::FontId::new(13.0, egui::FontFamily::Proportional),
-                palette.text,
-            );
+            let font = egui::FontId::new(13.0, egui::FontFamily::Proportional);
+            let text = bidi::galley(ui, label, font, rect.width() - 42.0);
+            let left = if rtl {
+                from_start(38.0) - text.size().x
+            } else {
+                from_start(38.0)
+            };
+            let top = rect.center().y - text.size().y / 2.0;
+            ui.painter().galley(pos2(left, top), text, palette.text);
         }
     }
     if compact {
-        response.on_hover_text(label)
+        hint(response, label)
     } else {
         response
     }
@@ -538,7 +775,11 @@ pub fn sheet(context: &egui::Context, id: &str, title: &str, body: impl FnOnce(&
     // egui makes a modal's area an unnamed dialog of its own. The content below is the one
     // dialog, named and modal, so the area stays a plain container.
     let response = egui::Modal::new(id)
-        .area(egui::Modal::default_area(id).role(Role::GenericContainer))
+        .area(
+            egui::Modal::default_area(id)
+                .role(Role::GenericContainer)
+                .layout(column(context)),
+        )
         .backdrop_color(backdrop)
         .frame(
             Frame::new()
@@ -552,10 +793,12 @@ pub fn sheet(context: &egui::Context, id: &str, title: &str, body: impl FnOnce(&
             ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                 node.set_role(Role::Dialog);
                 node.set_modal();
-                node.set_label(title.to_owned());
+                node.set_label(bidi::plain(title));
             });
-            let heading =
-                ui.label(RichText::new(title).font(egui::FontId::new(17.0, theme::semibold())));
+            let heading = label(
+                ui,
+                RichText::new(title).font(egui::FontId::new(17.0, theme::semibold())),
+            );
             as_heading(&heading, 1);
             ui.add_space(4.0);
             body(ui);

@@ -1,7 +1,9 @@
 //! What the Core answered. A relation reads as what it is, two or more parties joined by the
 //! crossbar of the icon. Anything else is an outline, and the exact JSON is always one click
 //! away, because this is also a tool for inspecting precisely what was returned.
+use crate::bidi;
 use crate::graph::{self, Graph};
+use crate::i18n::{self, Locale, Text, messages as m};
 use crate::theme;
 use crate::widgets::{self, Tone};
 use eframe::egui::{self, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, vec2};
@@ -22,7 +24,8 @@ pub(crate) struct Party {
     pub entity: Option<String>,
 }
 
-/// A relation as a person reads it.
+/// A relation as a person reads it. Its words are English here, as in the registry; the methods
+/// give them in the language on screen.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RelationRow {
     pub id: String,
@@ -36,6 +39,23 @@ pub(crate) struct RelationRow {
     pub tone: Tone,
     pub assertions: usize,
     pub stale: bool,
+}
+
+impl RelationRow {
+    /// A word of Huda's own vocabulary. A type somebody else registered keeps its own words.
+    fn word<'a>(&self, t: &'a Locale, word: &'a str) -> &'a str {
+        if self.key.starts_with("core:") {
+            t.known(word)
+        } else {
+            word
+        }
+    }
+    pub fn title<'a>(&'a self, t: &'a Locale) -> &'a str {
+        self.word(t, &self.title)
+    }
+    pub fn role<'a>(&'a self, t: &'a Locale, party: &'a Party) -> &'a str {
+        self.word(t, &party.role)
+    }
 }
 
 pub(crate) fn sentence(text: &str) -> String {
@@ -108,7 +128,7 @@ fn publication(assertions: &[Value]) -> (String, Tone) {
         let status = assertions
             .first()
             .and_then(|assertion| assertion["publication_status"].as_str())
-            .unwrap_or("no assertion");
+            .unwrap_or("no_assertion");
         (sentence(status), Tone::Quiet)
     }
 }
@@ -153,31 +173,24 @@ pub(crate) fn relation_rows(value: &Value) -> Option<Vec<RelationRow>> {
     Some(rows.collect())
 }
 
-pub(crate) fn plural(count: usize, one: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {one}s")
-    }
-}
-
 /// The line under a relation. Whatever would change how it may be read comes first: a negated or
 /// planned relation must never pass for a plain fact.
-fn relation_detail(row: &RelationRow) -> String {
+fn relation_detail(t: &Locale, row: &RelationRow) -> String {
     let mut parts = Vec::new();
     if row.negated {
-        parts.push("Negated".to_owned());
+        parts.push(t.get(&m::RELATION_NEGATED).to_owned());
     }
-    parts.extend(row.modality.clone());
+    parts.extend(row.modality.iter().map(|word| t.known(word).to_owned()));
     if row.stale {
-        parts.push("Stale".to_owned());
+        parts.push(t.get(&m::RELATION_STALE).to_owned());
     }
-    parts.push(plural(row.assertions, "assertion"));
+    parts.push(t.count(&m::ASSERTIONS, row.assertions, &[]));
     parts.join(" · ")
 }
 
-fn party_chip(ui: &mut Ui, party: &Party) {
+fn party_chip(ui: &mut Ui, role: &str, name: &str) {
     let palette = theme::palette(ui.ctx());
+    let name = i18n::of(ui.ctx()).content(name).into_owned();
     Frame::new()
         .fill(palette.window)
         .stroke(Stroke::new(1.0, palette.separator))
@@ -186,15 +199,14 @@ fn party_chip(ui: &mut Ui, party: &Party) {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.set_max_width(260.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(&party.role)
+            ui.with_layout(widgets::column(ui.ctx()), |ui| {
+                widgets::label(
+                    ui,
+                    RichText::new(role)
                         .font(theme::subheadline())
                         .color(palette.secondary),
                 );
-                ui.add(
-                    egui::Label::new(RichText::new(&party.name).font(theme::headline())).truncate(),
-                );
+                widgets::short_label(ui, RichText::new(name).font(theme::headline()));
             });
         });
 }
@@ -219,35 +231,39 @@ fn crossbar(ui: &mut Ui, negated: bool) {
 
 /// What a relation is called aloud. The crossbar shows a negation at a glance, and a screen reader
 /// reads a row in order, so the words that change its meaning come before its parties.
-pub(crate) fn spoken_title(row: &RelationRow) -> String {
+pub(crate) fn spoken_title(t: &Locale, row: &RelationRow) -> String {
     let mut words = Vec::new();
     if row.negated {
-        words.push("Not".to_owned());
+        words.push(t.get(&m::RELATION_NOT));
     }
-    words.extend(row.modality.clone());
-    words.push(row.title.clone());
-    words.join(", ")
+    words.extend(row.modality.iter().map(|word| t.known(word)));
+    words.push(row.title(t));
+    t.list(&words)
 }
 
 pub(crate) fn relation_ui(ui: &mut Ui, row: &RelationRow) {
     let palette = theme::palette(ui.ctx());
+    let t = i18n::of(ui.ctx());
     widgets::row_with_trailing(
         ui,
         |ui| {
-            let title =
-                ui.label(RichText::new(&row.title).font(egui::FontId::new(13.0, theme::medium())));
-            let spoken = spoken_title(row);
+            let title = widgets::label(
+                ui,
+                RichText::new(row.title(&t)).font(egui::FontId::new(13.0, theme::medium())),
+            );
+            let spoken = spoken_title(&t, row);
             title
                 .ctx
                 .accesskit_node_builder(title.id, |node| node.set_value(spoken));
-            ui.label(
+            widgets::label(
+                ui,
                 RichText::new(&row.key)
                     .monospace()
                     .size(11.0)
                     .color(palette.secondary),
             );
         },
-        |ui| widgets::status(ui, row.tone, &row.status),
+        |ui| widgets::status(ui, row.tone, t.known(&row.status)),
     );
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
@@ -256,19 +272,21 @@ pub(crate) fn relation_ui(ui: &mut Ui, row: &RelationRow) {
             if index > 0 {
                 crossbar(ui, row.negated);
             }
-            party_chip(ui, party);
+            party_chip(ui, row.role(&t, party), &party.name);
         }
     });
     ui.add_space(2.0);
-    widgets::row_detail(ui, &relation_detail(row));
+    widgets::row_detail(ui, &relation_detail(&t, row));
 }
 
 fn scalar_text(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), bounded)
 }
 
+/// The fields of any other answer, by the names the Core gives them.
 fn outline(ui: &mut Ui, key: &str, value: &Value, depth: usize) {
     let palette = theme::palette(ui.ctx());
+    let t = i18n::of(ui.ctx());
     let children: Vec<(String, &Value)> = match value {
         Value::Object(map) => map
             .iter()
@@ -281,20 +299,20 @@ fn outline(ui: &mut Ui, key: &str, value: &Value, depth: usize) {
             .collect(),
         _ => {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(key).color(palette.secondary));
-                ui.add(
-                    egui::Label::new(RichText::new(scalar_text(value)).monospace())
-                        .selectable(true),
-                );
+                widgets::label(ui, RichText::new(key).color(palette.secondary));
+                let text = scalar_text(value);
+                widgets::label(ui, RichText::new(t.content(&text)).monospace());
             });
             return;
         }
     };
     if depth >= MAX_DEPTH {
-        ui.label(RichText::new(format!("{key}: open the JSON view for the rest")).weak());
+        let deeper = t.with(&m::RESULT_DEEPER, &[("key", key)]);
+        widgets::label(ui, RichText::new(deeper).weak());
         return;
     }
-    egui::CollapsingHeader::new(format!("{key}  ({})", children.len()))
+    let title = bidi::line(ui, format!("{key}  ({})", children.len()));
+    egui::CollapsingHeader::new(title)
         .id_salt(ui.scope_id().with(key).with(depth))
         .default_open(depth < 2)
         .show(ui, |ui| {
@@ -302,10 +320,8 @@ fn outline(ui: &mut Ui, key: &str, value: &Value, depth: usize) {
                 outline(ui, key, value, depth + 1);
             }
             if children.len() > MAX_ROWS {
-                ui.label(format!(
-                    "{} more; the JSON view holds them",
-                    children.len() - MAX_ROWS
-                ));
+                let more = children.len() - MAX_ROWS;
+                widgets::label(ui, t.count(&m::RESULT_MORE, more, &[]));
             }
         });
 }
@@ -357,8 +373,8 @@ fn combine(base: &mut Value, extra: &Value) {
 pub struct Results {
     value: Option<Value>,
     json: String,
-    error: Option<String>,
-    message: String,
+    error: Option<Error>,
+    message: Option<Text>,
     caution: bool,
     pub view: View,
     graph: Graph,
@@ -369,12 +385,12 @@ pub struct Results {
 }
 
 impl Results {
-    pub fn new(message: String) -> Self {
+    pub fn new(message: Text) -> Self {
         Self {
             value: None,
             json: String::new(),
             error: None,
-            message,
+            message: Some(message),
             caution: false,
             view: View::Readable,
             graph: Graph::default(),
@@ -384,28 +400,32 @@ impl Results {
     }
 
     /// A short statement from the app itself, which is not an answer from the Core.
-    pub fn message(&mut self, message: impl Into<String>) {
+    pub fn message(&mut self, message: impl Into<Text>) {
         self.value = None;
         self.json.clear();
         self.error = None;
-        self.message = message.into();
+        self.message = Some(message.into());
         self.caution = false;
     }
 
-    /// What the results area says, for a test.
+    /// What the results area says, in English, for a test.
     #[cfg(test)]
     pub fn shown(&self) -> String {
-        format!("{}{}", self.error.clone().unwrap_or_default(), self.message)
+        let english = Locale::default();
+        let error = self.error.iter().map(|error| english.error(error));
+        error
+            .chain(self.message.iter().map(|message| english.say(message)))
+            .collect()
     }
 
     /// A statement from the app that asks for something before anything else can happen.
-    pub fn attention(&mut self, message: impl Into<String>) {
+    pub fn attention(&mut self, message: impl Into<Text>) {
         self.message(message);
         self.caution = true;
     }
 
     pub fn set(&mut self, result: Result<Value, Error>) {
-        self.message.clear();
+        self.message = None;
         self.caution = false;
         match result {
             Ok(value) => {
@@ -417,7 +437,7 @@ impl Results {
             Err(error) => {
                 self.value = None;
                 self.json.clear();
-                self.error = Some(format!("{}: {}", error.code, error.message));
+                self.error = Some(error);
             }
         }
     }
@@ -425,7 +445,7 @@ impl Results {
     /// An expansion's answer, added to the answer on screen. A failed expansion says why and
     /// keeps what was there.
     pub fn merge(&mut self, result: Result<Value, Error>) {
-        self.message.clear();
+        self.message = None;
         self.caution = false;
         match (self.value.take(), result) {
             (Some(mut base), Ok(extra)) => {
@@ -437,14 +457,14 @@ impl Results {
             (None, result) => self.set(result),
             (Some(base), Err(error)) => {
                 self.value = Some(base);
-                self.error = Some(format!("{}: {}", error.code, error.message));
+                self.error = Some(error);
             }
         }
     }
 
     fn keep(&mut self, value: Value) {
-        self.json = serde_json::to_string_pretty(&value)
-            .unwrap_or_else(|_| "Response could not be displayed".into());
+        // A value the Core sent as JSON always has a JSON text.
+        self.json = serde_json::to_string_pretty(&value).unwrap_or_default();
         self.value = Some(value);
         self.error = None;
     }
@@ -456,19 +476,18 @@ impl Results {
         selected: Option<&str>,
         scroll_to: &mut Option<String>,
     ) {
+        let t = i18n::of(ui.ctx());
         if rows.is_empty() {
             widgets::section(ui, None, |section| {
                 section.row(|ui| {
-                    widgets::row_title(ui, "No relations yet");
-                    widgets::row_detail(
-                        ui,
-                        "Assert one in the Editor, or admit a source. Nothing here was hidden from you.",
-                    );
+                    widgets::row_title(ui, t.get(&m::RESULT_EMPTY));
+                    widgets::row_detail(ui, t.get(&m::RESULT_EMPTY_DETAIL));
                 });
             });
             return;
         }
-        widgets::section(ui, Some(&plural(rows.len(), "relation")), |section| {
+        let title = t.count(&m::RELATIONS, rows.len(), &[]);
+        widgets::section(ui, Some(&title), |section| {
             for row in rows.iter().take(MAX_ROWS) {
                 section.row(|ui| {
                     relation_ui(ui, row);
@@ -490,25 +509,34 @@ impl Results {
             }
         });
         if rows.len() > MAX_ROWS {
-            ui.label(format!(
-                "{} more; the JSON view holds them",
-                rows.len() - MAX_ROWS
-            ));
+            let more = rows.len() - MAX_ROWS;
+            widgets::label(ui, t.count(&m::RESULT_MORE, more, &[]));
         }
         if value["truncated"] == true {
-            widgets::notice(
-                ui,
-                Tone::Attention,
-                "This is part of the result: the query reached its bound.",
-            );
+            widgets::notice(ui, Tone::Attention, t.get(&m::RESULT_PARTIAL));
         }
     }
 
     fn answer_ui(ui: &mut Ui, value: &Value) {
-        if let Some(answer) = value["answer"].as_str() {
-            widgets::section(ui, Some("Answer"), |section| {
+        let t = i18n::of(ui.ctx());
+        if let Some(mut answer) = value["answer"].as_str() {
+            let title = t.get(&m::RESULT_ANSWER);
+            widgets::section(ui, Some(title), |section| {
                 section.row(|ui| {
-                    ui.add(egui::Label::new(answer).selectable(true));
+                    if !t.is_rtl() && !i18n::has_rtl(answer) {
+                        ui.add(egui::Label::new(answer).selectable(true));
+                        return;
+                    }
+                    // An answer has its own direction, whatever the interface has, and it can be
+                    // selected and copied. Only a field does both for right-to-left text.
+                    let id = ui.make_persistent_id("answer");
+                    let field = bidi::field(ui, id, &mut answer, bidi::Kind::Text, |field| {
+                        field
+                            .frame(Frame::NONE)
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY)
+                    });
+                    widgets::labelled(&field, title);
                 });
             });
         }
@@ -516,16 +544,17 @@ impl Results {
 
     /// Draws the answer. Answers an expansion the graph asks for, which only the app can send.
     pub fn ui(&mut self, ui: &mut Ui) -> Option<Expand> {
+        let t = i18n::of(ui.ctx());
         if let Some(error) = &self.error {
-            widgets::notice(ui, Tone::Problem, error);
+            widgets::notice(ui, Tone::Problem, &t.error(error));
         }
-        if !self.message.is_empty() {
+        if let Some(message) = &self.message {
             let tone = if self.caution {
                 Tone::Attention
             } else {
                 Tone::Quiet
             };
-            widgets::notice(ui, tone, &self.message);
+            widgets::notice(ui, tone, &t.say(message));
         }
         let Some(value) = &self.value else {
             return None;
@@ -537,20 +566,32 @@ impl Results {
             view => view,
         };
         ui.horizontal(|ui| {
-            let readable = if rows.is_some() { "List" } else { "Readable" };
-            ui.selectable_value(&mut self.view, View::Readable, readable);
-            if rows.is_some() {
-                ui.selectable_value(&mut self.view, View::Graph, "Graph");
+            let readable = if rows.is_some() {
+                &m::RESULT_LIST
+            } else {
+                &m::RESULT_READABLE
+            };
+            let views = [
+                (View::Readable, t.get(readable)),
+                (View::Graph, t.get(&m::RESULT_GRAPH)),
+                (View::Json, "JSON"),
+            ];
+            for (option, name) in views {
+                if option == View::Graph && rows.is_none() {
+                    continue;
+                }
+                if widgets::choice(ui, self.view == option, name).clicked() {
+                    self.view = option;
+                }
             }
-            ui.selectable_value(&mut self.view, View::Json, "JSON");
-            if ui.button("Copy JSON").clicked() {
+            if widgets::button(ui, t.get(&m::RESULT_COPY)).clicked() {
                 ui.ctx().copy_text(self.json.clone());
             }
         });
         ui.add_space(4.0);
         if view == View::Graph {
             let as_of = value["snapshot_tick"].as_u64();
-            return match self.graph.ui(ui)? {
+            return match self.graph.ui(ui, value)? {
                 graph::Action::Expand(entity_id) => Some(Expand { entity_id, as_of }),
                 graph::Action::ShowInList(relation) => {
                     self.view = View::Readable;
@@ -561,34 +602,41 @@ impl Results {
         }
         let selected = self.graph.selected_relation().map(str::to_owned);
         if view == View::Json && self.answers > 1 {
-            let tick = value["snapshot_tick"]
-                .as_u64()
-                .map_or_else(String::new, |tick| format!(", all read at snapshot {tick}"));
-            widgets::notice(
-                ui,
-                Tone::Quiet,
-                &format!("Combined from {} answers{tick}.", self.answers),
-            );
+            // A tick is an identifier, so it keeps its digits.
+            let combined = match value["snapshot_tick"].as_u64() {
+                Some(tick) => t.count(
+                    &m::RESULT_COMBINED_AT,
+                    self.answers,
+                    &[("tick", &tick.to_string())],
+                ),
+                None => t.count(&m::RESULT_COMBINED, self.answers, &[]),
+            };
+            widgets::notice(ui, Tone::Quiet, &combined);
         }
         egui::ScrollArea::both()
             .id_salt("result")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                widgets::leave_room_for_scrollbar(ui);
-                if view == View::Json {
-                    let mut json = self.json.as_str();
-                    let text = ui.add(
-                        egui::TextEdit::multiline(&mut json)
-                            .code_editor()
-                            .desired_width(f32::INFINITY),
-                    );
-                    widgets::labelled(&text, "Result as JSON");
-                } else if let Some(rows) = &rows {
-                    Self::relations_ui(ui, value, rows, selected.as_deref(), &mut self.scroll_to);
-                } else {
-                    Self::answer_ui(ui, value);
-                    outline(ui, "Result", value, 0);
-                }
+                widgets::beside_scrollbar(ui, |ui| {
+                    if view == View::Json {
+                        let mut json = self.json.as_str();
+                        let id = ui.make_persistent_id("json");
+                        let text = bidi::field(ui, id, &mut json, bidi::Kind::Code, |field| {
+                            field.desired_width(f32::INFINITY)
+                        });
+                        widgets::labelled(&text, t.get(&m::RESULT_JSON));
+                    } else if let Some(rows) = &rows {
+                        let selected = selected.as_deref();
+                        Self::relations_ui(ui, value, rows, selected, &mut self.scroll_to);
+                    } else {
+                        Self::answer_ui(ui, value);
+                        // Field names are code, which reads from the left in every language.
+                        let from_left = egui::Layout::top_down(egui::Align::Min);
+                        ui.with_layout(from_left, |ui| {
+                            outline(ui, t.get(&m::RESULT_OUTLINE), value, 0);
+                        });
+                    }
+                });
             });
         None
     }
@@ -674,16 +722,19 @@ mod tests {
     fn a_negated_or_planned_relation_never_passes_for_a_plain_fact() {
         let row = one(&explore("negative", "planned", "active", false));
         assert!(row.negated);
-        assert_eq!(relation_detail(&row), "Negated · Planned · 1 assertion");
+        assert_eq!(
+            relation_detail(&Locale::default(), &row),
+            "Negated · Planned · 1 assertion"
+        );
         let plain = one(&explore("positive", "asserted", "active", false));
-        assert_eq!(relation_detail(&plain), "1 assertion");
+        assert_eq!(relation_detail(&Locale::default(), &plain), "1 assertion");
     }
 
     #[test]
     fn publication_and_staleness_come_from_the_assertions() {
         let proposed = one(&explore("positive", "asserted", "proposed", true));
         assert_eq!(proposed.tone, Tone::Attention);
-        assert!(relation_detail(&proposed).contains("Stale"));
+        assert!(relation_detail(&Locale::default(), &proposed).contains("Stale"));
         let withdrawn = one(&explore("positive", "asserted", "withdrawn", false));
         assert_eq!(
             (withdrawn.status.as_str(), withdrawn.tone),
@@ -750,17 +801,17 @@ mod tests {
 
     #[test]
     fn a_failure_replaces_the_last_answer() {
-        let mut results = Results::new(String::new());
+        let mut results = Results::new(Text::Verbatim(String::new()));
         results.set(Ok(json!({"a": 1})));
         assert!(results.value.is_some());
         results.set(Err(Error::new("AUTH_REQUIRED", "Unlock it")));
         assert!(results.value.is_none());
-        assert_eq!(results.error.as_deref(), Some("AUTH_REQUIRED: Unlock it"));
+        assert_eq!(results.shown(), "AUTH_REQUIRED: Unlock it");
     }
 
     #[test]
     fn an_expansion_adds_what_is_new_and_keeps_its_snapshot() {
-        let mut results = Results::new(String::new());
+        let mut results = Results::new(Text::Verbatim(String::new()));
         let base = crate::graph::fixture();
         results.set(Ok(base.clone()));
         let mut extra = json!({
@@ -784,7 +835,7 @@ mod tests {
             results.value.is_some(),
             "a failed expansion keeps the graph"
         );
-        assert!(results.error.as_deref().unwrap().contains("Stopped"));
+        assert!(results.shown().contains("Stopped"));
         let expand = Expand {
             entity_id: "entity:a".into(),
             as_of: Some(7),
@@ -851,7 +902,7 @@ mod tests {
         let context = egui::Context::default();
         crate::theme::apply(&context);
         context.enable_accesskit();
-        let mut results = Results::new(String::new());
+        let mut results = Results::new(Text::Verbatim(String::new()));
         results.set(Ok(crate::graph::fixture()));
         results.view = View::Graph;
         let mut tree = None;
@@ -906,7 +957,7 @@ mod tests {
             json!([1, {"deep": true}]),
         ] {
             for view in [View::Readable, View::Graph, View::Json] {
-                let mut results = Results::new(String::new());
+                let mut results = Results::new(Text::Verbatim(String::new()));
                 results.set(Ok(value.clone()));
                 results.view = view;
                 let mut output = context.run_ui(egui::RawInput::default(), |ui| {

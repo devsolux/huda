@@ -1,5 +1,7 @@
 //! The MCP Clients tab. Everything here runs on a worker thread and only after someone opens the
 //! tab, so a launch never reads another product's files.
+use crate::bidi;
+use crate::i18n::{self, Locale, Text, messages as m};
 use crate::widgets::{self, Tone};
 use eframe::egui;
 use huda::mcp::clients::{self, Activity, ClientId, ClientState, ClientStatus, Server};
@@ -8,11 +10,11 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const GROUPS: [&str; 4] = [
-    "On this computer",
-    "Not installed",
-    "Connect by hand",
-    "Web apps",
+const GROUPS: [&m::Message; 4] = [
+    &m::CLIENTS_HERE,
+    &m::CLIENTS_ABSENT,
+    &m::CLIENTS_BY_HAND,
+    &m::CLIENTS_WEB,
 ];
 
 fn group(state: ClientState) -> usize {
@@ -38,15 +40,15 @@ fn tone(row: &ClientStatus) -> Tone {
     }
 }
 
-fn state_label(state: ClientState) -> &'static str {
+fn state_label(state: ClientState) -> &'static m::Message {
     match state {
-        ClientState::NotInstalled => "Not installed",
-        ClientState::Available => "Ready",
-        ClientState::Configured => "Configured",
-        ClientState::NeedsRepair => "Needs repair",
-        ClientState::Blocked => "Blocked",
-        ClientState::Manual => "Paste by hand",
-        ClientState::Hosted => "Cannot connect",
+        ClientState::NotInstalled => &m::CLIENT_ABSENT,
+        ClientState::Available => &m::CLIENT_READY,
+        ClientState::Configured => &m::CLIENT_CONFIGURED,
+        ClientState::NeedsRepair => &m::CLIENT_NEEDS_REPAIR,
+        ClientState::Blocked => &m::CLIENT_BLOCKED,
+        ClientState::Manual => &m::CLIENT_PASTE,
+        ClientState::Hosted => &m::CLIENT_HOSTED,
     }
 }
 
@@ -56,47 +58,38 @@ fn now_ms() -> u64 {
         .map_or(0, |since| since.as_millis() as u64)
 }
 
-fn ago(then_ms: u64, now_ms: u64) -> String {
-    let unit = |count: u64, name: &str| {
-        let plural = if count == 1 { "" } else { "s" };
-        format!("{count} {name}{plural} ago")
+fn ago(t: &Locale, then_ms: u64, now_ms: u64) -> String {
+    let (unit, count) = match now_ms.saturating_sub(then_ms) / 60_000 {
+        0 => return t.get(&m::TIME_NOW).to_owned(),
+        minutes @ 1..=59 => (&m::TIME_MINUTES, minutes),
+        minutes @ 60..=1439 => (&m::TIME_HOURS, minutes / 60),
+        minutes => (&m::TIME_DAYS, minutes / 1440),
     };
-    match now_ms.saturating_sub(then_ms) / 60_000 {
-        0 => "just now".to_owned(),
-        minutes @ 1..=59 => unit(minutes, "minute"),
-        minutes @ 60..=1439 => unit(minutes / 60, "hour"),
-        minutes => unit(minutes / 1440, "day"),
-    }
+    t.count(unit, count as usize, &[])
 }
 
-/// What was seen of a client, which the file alone cannot say. Empty when nothing was.
-fn evidence(activity: &Activity, now_ms: u64) -> String {
-    match (activity.is_refused(), activity.refused_ms, activity.used_ms) {
-        (true, Some(refused), _) => format!(
-            "Refused {}: it does not speak MCP 2026-07-28, the only version Huda serves.",
-            ago(refused, now_ms)
-        ),
-        (_, _, Some(used)) => format!("Last used {}.", ago(used, now_ms)),
-        _ => String::new(),
-    }
+/// What was seen of a client, which the file alone cannot say. None when nothing was.
+fn evidence(t: &Locale, activity: &Activity, now_ms: u64) -> Option<String> {
+    let (message, then) = match (activity.is_refused(), activity.refused_ms, activity.used_ms) {
+        (true, Some(refused), _) => (&m::CLIENT_REFUSED, refused),
+        (_, _, Some(used)) => (&m::CLIENT_USED, used),
+        _ => return None,
+    };
+    Some(t.with(message, &[("when", &ago(t, then, now_ms))]))
 }
 
 /// The small line under a client's name.
-fn detail(row: &ClientStatus, now_ms: u64) -> String {
-    let seen = evidence(&row.activity, now_ms);
-    match row.state {
-        ClientState::Configured if seen.is_empty() => {
-            "Restart the client to finish. It has not used Huda yet.".to_owned()
-        }
-        ClientState::Configured | ClientState::Manual if !seen.is_empty() => seen,
-        ClientState::NeedsRepair => {
-            "The entry starts another install, profile or client.".to_owned()
-        }
-        ClientState::Blocked => row
+fn detail(t: &Locale, row: &ClientStatus, now_ms: u64) -> String {
+    let seen = evidence(t, &row.activity, now_ms);
+    match (row.state, seen) {
+        (ClientState::Configured | ClientState::Manual, Some(seen)) => seen,
+        (ClientState::Configured, None) => t.get(&m::CLIENT_UNUSED).to_owned(),
+        (ClientState::NeedsRepair, _) => t.get(&m::CLIENT_STALE).to_owned(),
+        (ClientState::Blocked, _) => row
             .error
             .as_ref()
-            .map_or_else(String::new, |error| error.message.clone()),
-        _ => row.note.unwrap_or_default().to_owned(),
+            .map_or_else(String::new, |error| t.reason(error)),
+        _ => t.known(row.note.unwrap_or_default()).to_owned(),
     }
 }
 
@@ -113,6 +106,34 @@ enum Change {
     Connect,
     Repair,
     Disconnect,
+}
+
+impl Change {
+    /// The button that opens the sheet of this change.
+    fn ask(self) -> &'static m::Message {
+        match self {
+            Self::Connect => &m::CLIENT_CONNECT_ASK,
+            Self::Repair => &m::CLIENT_REPAIR_ASK,
+            Self::Disconnect => &m::CLIENT_DISCONNECT_ASK,
+        }
+    }
+    /// The button in the sheet that makes it.
+    fn agree(self) -> &'static m::Message {
+        match self {
+            Self::Connect => &m::CLIENT_CONNECT,
+            Self::Repair => &m::CLIENT_REPAIR,
+            Self::Disconnect => &m::CLIENT_DISCONNECT,
+        }
+    }
+    /// The change and the client it is for.
+    fn of(self, t: &Locale, client: &str) -> String {
+        let message = match self {
+            Self::Connect => &m::CLIENT_CONNECT_NAME,
+            Self::Repair => &m::CLIENT_REPAIR_NAME,
+            Self::Disconnect => &m::CLIENT_DISCONNECT_NAME,
+        };
+        t.with(message, &[("client", t.known(client))])
+    }
 }
 
 /// A change a person is reading before agreeing to it.
@@ -143,40 +164,30 @@ impl Proposal {
         }
     }
 
-    fn explanation(&self) -> String {
-        let file = self
-            .path
-            .as_ref()
-            .map_or_else(|| "its file".to_owned(), |path| path.display().to_string());
-        const KEPT: &str = "Nothing else in the file changes. An existing file keeps its original beside it, with the ending .huda-backup.";
-        match (self.change, self.uses_command) {
-            (Change::Connect, true) => format!(
-                "Huda runs this command of {}, which changes {file}.",
-                self.name
-            ),
-            (Change::Repair, true) => format!(
-                "Huda removes its old entry with {}'s own command, then runs this one, which changes {file}.",
-                self.name
-            ),
-            (Change::Connect, false) => format!("Huda adds this entry to {file}. {KEPT}"),
-            (Change::Repair, false) => {
-                format!("Huda replaces its entry in {file} with this one. {KEPT}")
-            }
-            (Change::Disconnect, _) => format!(
-                "Huda removes only its own entry from {file}. A backup is not restored, so your later changes stay."
-            ),
-        }
+    fn explanation(&self, t: &Locale) -> String {
+        let file = self.path.as_ref().map_or_else(
+            || t.get(&m::CLIENT_ITS_FILE).to_owned(),
+            |path| path.display().to_string(),
+        );
+        let message = match (self.change, self.uses_command) {
+            (Change::Connect, true) => &m::CONNECT_BY_COMMAND,
+            (Change::Repair, true) => &m::REPAIR_BY_COMMAND,
+            (Change::Connect, false) => &m::CONNECT_IN_FILE,
+            (Change::Repair, false) => &m::REPAIR_IN_FILE,
+            (Change::Disconnect, _) => &m::DISCONNECT_EXPLAINED,
+        };
+        t.with(message, &[("client", t.known(self.name)), ("file", &file)])
     }
 }
 
 struct Outcome {
     server: Option<Server>,
     rows: Vec<ClientStatus>,
-    message: String,
+    message: Option<Text>,
     failed: bool,
 }
 
-fn refreshed(profile: &Profile, message: String, failed: bool) -> Outcome {
+fn refreshed(profile: &Profile, message: Option<Text>, failed: bool) -> Outcome {
     outcome(profile, Server::of_this_install(profile), message, failed)
 }
 
@@ -185,7 +196,7 @@ fn refreshed(profile: &Profile, message: String, failed: bool) -> Outcome {
 fn outcome(
     profile: &Profile,
     found: huda::error::Result<Server>,
-    message: String,
+    message: Option<Text>,
     failed: bool,
 ) -> Outcome {
     match found {
@@ -198,7 +209,7 @@ fn outcome(
         Err(error) => Outcome {
             server: None,
             rows: Vec::new(),
-            message: error.to_string(),
+            message: Some(error.into()),
             failed: true,
         },
     }
@@ -210,13 +221,11 @@ fn applied(profile: &Profile, server: &Server, change: Change, client: ClientId)
         Change::Disconnect => clients::disconnect(client),
     };
     let message = match (result, change) {
-        (Ok(()), Change::Disconnect) => "Done. Restart the client so it lets go of Huda.",
-        (Ok(()), _) => {
-            "Done. Restart the client, then check its row: only its use of Huda proves it works."
-        }
-        (Err(error), _) => return refreshed(profile, error.to_string(), true),
+        (Ok(()), Change::Disconnect) => &m::CLIENT_DISCONNECTED,
+        (Ok(()), _) => &m::CLIENT_CONNECTED,
+        (Err(error), _) => return refreshed(profile, Some(error.into()), true),
     };
-    refreshed(profile, message.to_owned(), false)
+    refreshed(profile, Some(message.into()), false)
 }
 
 /// What a click in a row asks for, handled after the rows are drawn.
@@ -233,7 +242,7 @@ pub struct Panel {
     server: Option<Server>,
     rows: Vec<ClientStatus>,
     proposal: Option<Proposal>,
-    message: String,
+    message: Option<Text>,
     failed: bool,
     search: String,
 }
@@ -243,26 +252,31 @@ fn more_menu(ui: &mut egui::Ui, row: &ClientStatus, request: &mut Option<Request
     if row.snippet.is_none() && row.link.is_none() {
         return;
     }
-    let menu = ui.menu_button("…", |ui| {
+    let t = i18n::of(ui.ctx());
+    let button = ui.button("…");
+    widgets::menu(&button).show(|ui| {
         if let Some(snippet) = &row.snippet
-            && ui.button("Copy Entry").clicked()
+            && widgets::button(ui, t.get(&m::CLIENT_COPY_ENTRY)).clicked()
         {
             *request = Some(Request::Copy(snippet.clone()));
             ui.close();
         }
         if let Some(link) = row.link
-            && ui.button("Copy Link").clicked()
+            && widgets::button(ui, t.get(&m::CLIENT_COPY_LINK)).clicked()
         {
             *request = Some(Request::Copy(link.to_owned()));
             ui.close();
         }
-        if row.state == ClientState::NeedsRepair && ui.button("Disconnect…").clicked() {
+        if row.state == ClientState::NeedsRepair
+            && widgets::button(ui, t.get(&m::CLIENT_DISCONNECT_ASK)).clicked()
+        {
             *request = Some(Request::Propose(Proposal::new(Change::Disconnect, row)));
             ui.close();
         }
     });
-    widgets::labelled(&menu.response, &format!("More for {}", row.name));
-    menu.response.on_hover_text("More");
+    let name = [("client", t.known(row.name))];
+    widgets::labelled(&button, &t.with(&m::CLIENT_MORE_NAME, &name));
+    widgets::hint(button, t.get(&m::CLIENT_MORE));
 }
 
 impl Panel {
@@ -275,7 +289,7 @@ impl Panel {
             server: None,
             rows: Vec::new(),
             proposal: None,
-            message: String::new(),
+            message: None,
             failed: false,
             search: String::new(),
         }
@@ -296,7 +310,7 @@ impl Panel {
     }
 
     fn refresh(&mut self) {
-        self.start(|profile| refreshed(profile, String::new(), false));
+        self.start(|profile| refreshed(profile, None, false));
     }
 
     /// Rows for a test, which must not read this computer's real client files.
@@ -331,7 +345,7 @@ impl Panel {
                     self.worker = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.message = "The client check stopped; nothing else was attempted.".into();
+                    self.message = Some(Text::from(&m::CLIENTS_CHECK_STOPPED));
                     self.failed = true;
                     self.worker = None;
                 }
@@ -342,24 +356,26 @@ impl Panel {
 
     /// A new change starts clean: a message about the last one would read as being about this.
     fn propose(&mut self, proposal: Proposal) {
-        self.message.clear();
+        self.message = None;
         self.failed = false;
         self.proposal = Some(proposal);
     }
 
-    fn matches(&self, row: &ClientStatus) -> bool {
-        row.name
-            .to_lowercase()
-            .contains(&self.search.trim().to_lowercase())
+    fn matches(&self, t: &Locale, row: &ClientStatus) -> bool {
+        let search = self.search.trim().to_lowercase();
+        [row.name, t.known(row.name)]
+            .iter()
+            .any(|name| name.to_lowercase().contains(&search))
     }
 
     fn row_ui(ui: &mut egui::Ui, row: &ClientStatus, now_ms: u64) -> Option<Request> {
         let mut request = None;
-        let detail = detail(row, now_ms);
+        let t = i18n::of(ui.ctx());
+        let detail = detail(&t, row, now_ms);
         widgets::row_with_trailing(
             ui,
             |ui| {
-                widgets::row_title(ui, row.name);
+                widgets::row_title(ui, t.known(row.name));
                 if is_warning(row) {
                     widgets::row_caution(ui, tone(row), &detail);
                 } else {
@@ -373,22 +389,22 @@ impl Panel {
                 }
             },
             |ui| {
-                widgets::status(ui, tone(row), state_label(row.state));
-                let action = match row.state {
-                    ClientState::Available => Some((Change::Connect, "Connect…", true)),
-                    ClientState::NeedsRepair => Some((Change::Repair, "Repair…", true)),
-                    ClientState::Configured => Some((Change::Disconnect, "Disconnect…", false)),
+                widgets::status(ui, tone(row), t.get(state_label(row.state)));
+                let change = match row.state {
+                    ClientState::Available => Some(Change::Connect),
+                    ClientState::NeedsRepair => Some(Change::Repair),
+                    ClientState::Configured => Some(Change::Disconnect),
                     _ => None,
                 };
-                if let Some((change, label, primary)) = action {
-                    let button = if primary {
-                        widgets::primary_button(ui, label)
+                if let Some(change) = change {
+                    let text = t.get(change.ask());
+                    let button = if change == Change::Disconnect {
+                        widgets::button(ui, text)
                     } else {
-                        ui.button(label)
+                        widgets::primary_button(ui, text)
                     };
                     // Read aloud, ten buttons called Connect say nothing.
-                    let name = label.trim_end_matches('…');
-                    widgets::labelled(&button, &format!("{name} {}", row.name));
+                    widgets::labelled(&button, &change.of(&t, row.name));
                     if button.clicked() {
                         request = Some(Request::Propose(Proposal::new(change, row)));
                     }
@@ -405,26 +421,22 @@ impl Panel {
         };
         let mut agreed = false;
         let mut cancelled = false;
-        let (action, title) = match proposal.change {
-            Change::Connect => ("Connect", format!("Connect {}", proposal.name)),
-            Change::Repair => ("Repair", format!("Repair {}", proposal.name)),
-            Change::Disconnect => ("Disconnect", format!("Disconnect {}", proposal.name)),
-        };
+        let t = i18n::of(context);
+        let action = t.get(proposal.change.agree());
+        let title = proposal.change.of(&t, proposal.name);
         let closing = widgets::sheet(context, "client-change", &title, |ui| {
-            ui.label(proposal.explanation());
+            widgets::label(ui, proposal.explanation(&t));
             if let Some(note) = proposal.note {
-                widgets::row_detail(ui, note);
+                widgets::row_detail(ui, t.known(note));
             }
             if proposal.change != Change::Disconnect {
                 ui.add_space(4.0);
                 let mut entry = proposal.entry.as_str();
-                let field = ui.add(
-                    egui::TextEdit::multiline(&mut entry)
-                        .code_editor()
-                        .desired_rows(4)
-                        .desired_width(f32::INFINITY),
-                );
-                widgets::labelled(&field, "The entry this change writes");
+                let id = ui.make_persistent_id("entry");
+                let field = bidi::field(ui, id, &mut entry, bidi::Kind::Code, |field| {
+                    field.desired_rows(4).desired_width(f32::INFINITY)
+                });
+                widgets::labelled(&field, t.get(&m::CLIENT_ENTRY));
             }
             ui.add_space(10.0);
             let destructive = proposal.change == Change::Disconnect;
@@ -433,7 +445,7 @@ impl Panel {
                 ui,
                 |_| {},
                 |ui| {
-                    let cancel = ui.button("Cancel");
+                    let cancel = widgets::button(ui, t.get(&m::CANCEL));
                     if !*focused {
                         *focused = true;
                         cancel.request_focus();
@@ -459,43 +471,39 @@ impl Panel {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        widgets::row_caution(ui, Tone::Attention, clients::PROTOCOL_NOTE);
-        widgets::row_detail(
-            ui,
-            "An entry holds a command and no secret: the client starts Huda itself, and Huda reads its credential from the OS secret store.",
-        );
+        let t = i18n::of(ui.ctx());
+        widgets::row_caution(ui, Tone::Attention, t.known(clients::PROTOCOL_NOTE));
+        widgets::row_detail(ui, t.get(&m::CLIENTS_ENTRY_HINT));
         if !self.profile.database().exists() {
-            widgets::row_detail(
-                ui,
-                "Initialize the profile in Relation Space first, or a client's tools will report that it is missing.",
-            );
+            widgets::row_detail(ui, t.get(&m::CLIENTS_SETUP_FIRST));
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Search clients")
+            let name = t.get(&m::CLIENTS_SEARCH);
+            let hint = bidi::hint(ui, name);
+            let id = ui.make_persistent_id("search");
+            let search = bidi::field(ui, id, &mut self.search, bidi::Kind::Line, |field| {
+                field
+                    .hint_text(hint)
                     .desired_width(240.0)
-                    .margin(egui::vec2(8.0, 6.0)),
-            );
-            widgets::labelled(&search, "Search clients");
-            if ui
-                .add_enabled(self.worker.is_none(), egui::Button::new("Refresh"))
-                .clicked()
-            {
+                    .margin(egui::vec2(8.0, 6.0))
+            });
+            widgets::labelled(&search, name);
+            let idle = self.worker.is_none();
+            if widgets::button_enabled(ui, idle, t.get(&m::CLIENTS_REFRESH)).clicked() {
                 self.refresh();
             }
             if self.worker.is_some() {
                 ui.spinner();
             }
         });
-        if !self.message.is_empty() {
+        if let Some(message) = &self.message {
             let tone = if self.failed {
                 Tone::Problem
             } else {
                 Tone::Quiet
             };
-            widgets::notice(ui, tone, &self.message);
+            widgets::notice(ui, tone, &t.say(message));
         }
         ui.add_space(4.0);
         self.proposal_ui(&ui.ctx().clone());
@@ -505,31 +513,31 @@ impl Panel {
             .auto_shrink([false, false])
             .id_salt("clients")
             .show(ui, |ui| {
-                widgets::leave_room_for_scrollbar(ui);
-                for (index, title) in GROUPS.iter().enumerate() {
-                    let rows: Vec<_> = self
-                        .rows
-                        .iter()
-                        .filter(|row| group(row.state) == index && self.matches(row))
-                        .collect();
-                    if rows.is_empty() {
-                        continue;
-                    }
-                    ui.add_enabled_ui(self.worker.is_none(), |ui| {
-                        widgets::section(ui, Some(title), |section| {
-                            for row in rows {
-                                if let Some(asked) = section.row(|ui| Self::row_ui(ui, row, now)) {
-                                    request = Some(asked);
+                widgets::beside_scrollbar(ui, |ui| {
+                    for (index, title) in GROUPS.into_iter().enumerate() {
+                        let rows: Vec<_> = self
+                            .rows
+                            .iter()
+                            .filter(|row| group(row.state) == index && self.matches(&t, row))
+                            .collect();
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        ui.add_enabled_ui(self.worker.is_none(), |ui| {
+                            widgets::section(ui, Some(t.get(title)), |section| {
+                                for row in rows {
+                                    let asked = section.row(|ui| Self::row_ui(ui, row, now));
+                                    request = asked.or(request.take());
                                 }
-                            }
+                            });
                         });
-                    });
-                }
+                    }
+                });
             });
         match request {
             Some(Request::Propose(proposal)) => self.propose(proposal),
             Some(Request::Copy(text)) => {
-                self.message = "Copied.".into();
+                self.message = Some(Text::from(&m::COPIED));
                 self.failed = false;
                 ui.ctx().copy_text(text);
             }
@@ -541,6 +549,10 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn en() -> Locale {
+        Locale::default()
+    }
 
     fn row(state: ClientState, activity: Activity) -> ClientStatus {
         ClientStatus {
@@ -562,17 +574,21 @@ mod tests {
 
     #[test]
     fn a_time_reads_in_its_largest_unit() {
-        assert_eq!(ago(NOW, NOW), "just now");
-        assert_eq!(ago(NOW - MINUTE, NOW), "1 minute ago");
-        assert_eq!(ago(NOW - 5 * MINUTE, NOW), "5 minutes ago");
-        assert_eq!(ago(NOW - 60 * MINUTE, NOW), "1 hour ago");
-        assert_eq!(ago(NOW - 3 * 1440 * MINUTE, NOW), "3 days ago");
-        assert_eq!(ago(NOW + MINUTE, NOW), "just now");
+        assert_eq!(ago(&en(), NOW, NOW), "just now");
+        assert_eq!(ago(&en(), NOW - MINUTE, NOW), "1 minute ago");
+        assert_eq!(ago(&en(), NOW - 5 * MINUTE, NOW), "5 minutes ago");
+        assert_eq!(ago(&en(), NOW - 60 * MINUTE, NOW), "1 hour ago");
+        assert_eq!(ago(&en(), NOW - 3 * 1440 * MINUTE, NOW), "3 days ago");
+        assert_eq!(ago(&en(), NOW + MINUTE, NOW), "just now");
     }
 
     #[test]
     fn configured_alone_never_claims_the_client_works() {
-        let text = detail(&row(ClientState::Configured, Activity::default()), NOW);
+        let text = detail(
+            &en(),
+            &row(ClientState::Configured, Activity::default()),
+            NOW,
+        );
         assert!(text.contains("has not used Huda yet"), "{text}");
     }
 
@@ -582,14 +598,14 @@ mod tests {
             used_ms: None,
             refused_ms: Some(NOW - MINUTE),
         };
-        let text = detail(&row(ClientState::Configured, refused), NOW);
+        let text = detail(&en(), &row(ClientState::Configured, refused), NOW);
         assert!(text.contains("2026-07-28"), "{text}");
         let works = Activity {
             used_ms: Some(NOW),
             refused_ms: Some(NOW - MINUTE),
         };
         assert_eq!(
-            detail(&row(ClientState::Configured, works), NOW),
+            detail(&en(), &row(ClientState::Configured, works), NOW),
             "Last used just now."
         );
     }
@@ -606,7 +622,7 @@ mod tests {
             ClientState::Hosted,
         ] {
             assert!(group(state) < GROUPS.len());
-            assert!(!state_label(state).is_empty());
+            assert!(!en().get(state_label(state)).is_empty());
         }
     }
 
@@ -616,14 +632,14 @@ mod tests {
             Change::Connect,
             &row(ClientState::Available, Activity::default()),
         );
-        let text = connect.explanation();
+        let text = connect.explanation(&en());
         assert!(text.contains("/home/me/.cursor/mcp.json"), "{text}");
         assert!(text.contains(".huda-backup"), "{text}");
         let disconnect = Proposal::new(
             Change::Disconnect,
             &row(ClientState::Configured, Activity::default()),
         );
-        assert!(disconnect.explanation().contains("only its own entry"));
+        assert!(disconnect.explanation(&en()).contains("only its own entry"));
     }
 
     #[test]
@@ -632,15 +648,19 @@ mod tests {
             Change::Repair,
             &row(ClientState::NeedsRepair, Activity::default()),
         );
-        assert!(repair.explanation().contains("replaces its entry"));
+        assert!(repair.explanation(&en()).contains("replaces its entry"));
         let connect = Proposal::new(
             Change::Connect,
             &row(ClientState::Available, Activity::default()),
         );
-        assert!(connect.explanation().contains("An existing file keeps"));
+        assert!(
+            connect
+                .explanation(&en())
+                .contains("An existing file keeps")
+        );
         let mut by_command = row(ClientState::NeedsRepair, Activity::default());
         by_command.uses_command = true;
-        let text = Proposal::new(Change::Repair, &by_command).explanation();
+        let text = Proposal::new(Change::Repair, &by_command).explanation(&en());
         assert!(text.contains("removes its old entry"), "{text}");
     }
 
@@ -667,13 +687,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let profile = Profile::new(folder.path().join("profile")).unwrap();
         let mut panel = Panel::new(profile, egui::Context::default());
-        panel.message = "CLIENT_RUNNING: Quit this client first".into();
+        panel.message = Some(Text::from(&m::CLIENTS_CHECK_STOPPED));
         panel.failed = true;
         panel.propose(Proposal::new(
             Change::Connect,
             &row(ClientState::Available, Activity::default()),
         ));
-        assert!(panel.message.is_empty());
+        assert!(panel.message.is_none());
         assert!(!panel.failed);
         assert!(panel.proposal.is_some());
     }
@@ -688,14 +708,11 @@ mod tests {
             "CORE_UNAVAILABLE",
             "The packaged huda helper is missing beside the desktop executable",
         );
-        let outcome = outcome(&profile, Err(missing), String::new(), false);
+        let outcome = outcome(&profile, Err(missing), None, false);
         assert!(outcome.failed);
         assert!(outcome.rows.is_empty() && outcome.server.is_none());
-        assert!(
-            outcome.message.contains("helper is missing"),
-            "{}",
-            outcome.message
-        );
+        let message = en().say(&outcome.message.unwrap());
+        assert!(message.contains("helper is missing"), "{message}");
     }
 
     #[test]

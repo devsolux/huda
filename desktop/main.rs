@@ -1,7 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! Native client: no SQLite connection, publication policy, model, or provider logic in the UI.
+mod bidi;
 mod clients;
 mod graph;
+mod i18n;
 mod results;
 mod shell;
 mod startup;
@@ -14,6 +16,7 @@ use huda::runtime::{
     Profile,
     ipc::{Client, Credential},
 };
+use i18n::{Language, Languages, Text, messages as m};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -34,13 +37,13 @@ enum Tab {
 }
 impl Tab {
     /// The sidebar: two levels at most, and nothing critical at its bottom.
-    const GROUPS: [(&'static str, &'static [Tab]); 3] = [
-        ("Knowledge", &[Tab::Space, Tab::Ask, Tab::Editor]),
+    const GROUPS: [(&'static m::Message, &'static [Tab]); 3] = [
+        (&m::NAV_KNOWLEDGE, &[Tab::Space, Tab::Ask, Tab::Editor]),
         (
-            "Connections",
+            &m::NAV_CONNECTIONS,
             &[Tab::Sources, Tab::Integrations, Tab::Clients],
         ),
-        ("System", &[Tab::Diagnostics, Tab::Settings]),
+        (&m::NAV_SYSTEM, &[Tab::Diagnostics, Tab::Settings]),
     ];
     /// In sidebar order, which Command and a digit follow.
     const ORDER: [Tab; 8] = [
@@ -53,28 +56,28 @@ impl Tab {
         Tab::Diagnostics,
         Tab::Settings,
     ];
-    const fn title(self) -> &'static str {
+    const fn title(self) -> &'static m::Message {
         match self {
-            Tab::Space => "Relation Space",
-            Tab::Ask => "Ask Huda",
-            Tab::Editor => "Editor",
-            Tab::Sources => "Sources",
-            Tab::Integrations => "Integrations",
-            Tab::Clients => "MCP Clients",
-            Tab::Diagnostics => "Diagnostics",
-            Tab::Settings => "Settings",
+            Tab::Space => &m::SPACE_TITLE,
+            Tab::Ask => &m::ASK_TITLE,
+            Tab::Editor => &m::EDITOR_TITLE,
+            Tab::Sources => &m::SOURCES_TITLE,
+            Tab::Integrations => &m::INTEGRATIONS_TITLE,
+            Tab::Clients => &m::CLIENTS_TITLE,
+            Tab::Diagnostics => &m::DIAGNOSTICS_TITLE,
+            Tab::Settings => &m::SETTINGS_TITLE,
         }
     }
-    const fn subtitle(self) -> &'static str {
+    const fn subtitle(self) -> &'static m::Message {
         match self {
-            Tab::Space => "Typed relations and the assertions behind them.",
-            Tab::Ask => "Answers from the relation context you are authorized to read.",
-            Tab::Editor => "Run any documented operation with its JSON input.",
-            Tab::Sources => "Admit sources and decide what each provider may do.",
-            Tab::Integrations => "Explicit settings for what Huda connects to.",
-            Tab::Clients => "Connect the AI clients on this computer to this profile.",
-            Tab::Diagnostics => "How the Core and what it connects to are doing.",
-            Tab::Settings => "How Huda starts and keeps running on this computer.",
+            Tab::Space => &m::SPACE_SUBTITLE,
+            Tab::Ask => &m::ASK_SUBTITLE,
+            Tab::Editor => &m::EDITOR_SUBTITLE,
+            Tab::Sources => &m::SOURCES_SUBTITLE,
+            Tab::Integrations => &m::INTEGRATIONS_SUBTITLE,
+            Tab::Clients => &m::CLIENTS_SUBTITLE,
+            Tab::Diagnostics => &m::DIAGNOSTICS_SUBTITLE,
+            Tab::Settings => &m::SETTINGS_SUBTITLE,
         }
     }
     const fn icon(self) -> widgets::Icon {
@@ -92,6 +95,8 @@ impl Tab {
 }
 /// Below this width the sidebar keeps only its icons, so the content keeps its room.
 const COMPACT_WIDTH: f32 = 760.0;
+/// How often a window that rests looks at the system's languages and for a second launch.
+const TICK: std::time::Duration = std::time::Duration::from_secs(1);
 /// A window with its title bar overlaid leaves this much for the window controls.
 const TITLE_BAR: f32 = if cfg!(target_os = "macos") {
     30.0
@@ -120,7 +125,7 @@ struct Desktop {
     needs_restore: bool,
     tray: Option<shell::Tray>,
     /// Kept for the process: macOS drops a menu bar whose owner is gone.
-    _app_menu: Option<shell::AppMenu>,
+    app_menu: Option<shell::AppMenu>,
     shell_started: bool,
     background_requested: bool,
     keep_running: bool,
@@ -129,7 +134,11 @@ struct Desktop {
     stopping: Option<mpsc::Receiver<huda::error::Result<()>>>,
     startup_state: Option<bool>,
     startup_pending: Option<mpsc::Receiver<huda::error::Result<bool>>>,
-    shell_status: String,
+    shell_status: Text,
+    languages: Languages,
+    language_checked: std::time::Instant,
+    /// Why the last choice of a language is not saved.
+    language_error: Option<huda::error::Error>,
     /// A relaunch marker that cannot be read is reported once, not every second.
     activation_failed: bool,
     context: egui::Context,
@@ -142,7 +151,10 @@ impl Desktop {
         background: bool,
         context: egui::Context,
         instance: huda::runtime::profile::Lease,
+        system: fn() -> Vec<String>,
     ) -> Self {
+        let languages = Languages::load(Some(&profile), system);
+        i18n::show(&context, languages.locale());
         Self {
             clients: clients::Panel::new(profile.clone(), context.clone()),
             client: Client::new(profile, "owner", true),
@@ -152,10 +164,12 @@ impl Desktop {
             question: String::new(),
             language: "en".into(),
             expansion: "off".into(),
-            results: results::Results::new(format!(
-                "{} {} is a desktop source candidate. No source scans, model downloads or provider requests occur on launch.",
-                huda::APP_NAME,
-                huda::VERSION
+            results: results::Results::new(Text::With(
+                &m::WELCOME,
+                vec![
+                    ("app", Text::Verbatim(huda::APP_NAME.into())),
+                    ("version", Text::Verbatim(huda::VERSION.into())),
+                ],
             )),
             pending: None,
             cancellation: Arc::new(AtomicBool::new(false)),
@@ -164,7 +178,7 @@ impl Desktop {
             pending_expansion: false,
             needs_restore: false,
             tray: None,
-            _app_menu: None,
+            app_menu: None,
             shell_started: false,
             background_requested: background,
             keep_running: background,
@@ -172,7 +186,10 @@ impl Desktop {
             stopping: None,
             startup_state: None,
             startup_pending: None,
-            shell_status: "Login registration has not been checked".into(),
+            shell_status: Text::from(&m::LOGIN_UNCHECKED),
+            languages,
+            language_checked: std::time::Instant::now(),
+            language_error: None,
             activation_failed: false,
             context,
             _instance: instance,
@@ -197,9 +214,7 @@ impl Desktop {
             return;
         }
         if !self.client.profile.database().exists() {
-            self.results.attention(
-                "This profile is not set up yet, so nothing was sent. Choose Initialize Profile above.",
-            );
+            self.results.attention(&m::SETUP_NEEDED);
             return;
         }
         self.pending_setup = None;
@@ -225,9 +240,7 @@ impl Desktop {
                     self.pending = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.results.message(
-                        "Client worker stopped; no automatic retry or mutation was attempted.",
-                    );
+                    self.results.message(&m::REQUEST_STOPPED);
                     self.pending = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -251,9 +264,7 @@ impl Desktop {
                 self.needs_restore = false;
                 // The helper issued new credentials; read them, not the ones read before.
                 self.client.forget_credential();
-                self.results.message(
-                    "This profile is ready. Choose Explore Relations to see what it holds.",
-                );
+                self.results.message(&m::SETUP_READY);
             }
             (Some(_), Answer::Done(error)) => {
                 // An initialization that failed after creating the database is finished by
@@ -263,9 +274,7 @@ impl Desktop {
             }
             (_, Answer::Lost) => {
                 self.needs_restore = true;
-                self.results.attention(
-                    "This profile's credential is missing from the OS secret store, or the profile no longer accepts it. Choose Restore Access above.",
-                );
+                self.results.attention(&m::RESTORE_NEEDED);
             }
             (None, Answer::Done(result)) => {
                 self.needs_restore = false;
@@ -288,7 +297,7 @@ impl Desktop {
             context.request_repaint();
         });
         self.startup_pending = Some(receiver);
-        self.shell_status = "Checking this user's OS login registration…".into();
+        self.shell_status = Text::from(&m::LOGIN_CHECKING);
     }
     fn quit(&mut self, context: &egui::Context) {
         self.quitting = true;
@@ -320,8 +329,10 @@ impl Desktop {
             }
             Ok(Err(error)) => {
                 self.stopping = None;
-                self.results
-                    .attention(format!("The Core is still running. {error}"));
+                self.results.attention(Text::With(
+                    &m::CORE_STILL_RUNNING,
+                    vec![("error", error.into())],
+                ));
                 shell::show(context);
             }
             Err(mpsc::TryRecvError::Disconnected) => self.stopping = None,
@@ -408,37 +419,34 @@ impl Setup {
             Self::Restore => "huda credentials restore",
         }
     }
-    fn title(self) -> &'static str {
+    fn title(self) -> &'static m::Message {
         match self {
-            Self::Initialize => "Set up this profile",
-            Self::Restore => "Restore access to this profile",
+            Self::Initialize => &m::INITIALIZE_TITLE,
+            Self::Restore => &m::RESTORE_TITLE,
         }
     }
-    fn detail(self) -> &'static str {
+    fn detail(self) -> &'static m::Message {
         match self {
-            Self::Initialize => {
-                "Creates a private local profile and its credentials in the OS secret store. Nothing is sent anywhere."
-            }
-            Self::Restore => {
-                "Issues a new credential where one is missing or no longer accepted, and keeps every one that still works. Relations and history do not change."
-            }
+            Self::Initialize => &m::INITIALIZE_DETAIL,
+            Self::Restore => &m::RESTORE_DETAIL,
         }
     }
-    fn action(self) -> &'static str {
+    fn action(self) -> &'static m::Message {
         match self {
-            Self::Initialize => "Initialize Profile",
-            Self::Restore => "Restore Access",
+            Self::Initialize => &m::INITIALIZE_ACTION,
+            Self::Restore => &m::RESTORE_ACTION,
         }
     }
-    fn progress(self) -> &'static str {
+    fn progress(self) -> &'static m::Message {
         match self {
-            Self::Initialize => "Initializing profile; complete any OS keychain prompt",
-            Self::Restore => "Restoring access; complete any OS keychain prompt",
+            Self::Initialize => &m::INITIALIZE_PROGRESS,
+            Self::Restore => &m::RESTORE_PROGRESS,
         }
     }
 }
 /// The reason the helper gave. It prints one redacted JSON error, which names no path, token or
-/// payload, so it can be shown as it is. Anything else gets a reason that still says what to do.
+/// payload, so it can be shown as it is. Anything else gets a reason that still says what to do, in
+/// the English that errors are written in; `i18n` knows both sentences.
 fn helper_error(stderr: &[u8], setup: Setup) -> huda::error::Error {
     const MAX: usize = 4096;
     let text = String::from_utf8_lossy(&stderr[..stderr.len().min(MAX)]);
@@ -453,7 +461,7 @@ fn helper_error(stderr: &[u8], setup: Setup) -> huda::error::Error {
                 "SETUP_FAILED",
                 &format!(
                     "{} did not complete. Run {} in a terminal to see why; do not delete an existing profile",
-                    setup.action(),
+                    setup.action().english[0],
                     setup.command()
                 ),
             )
@@ -465,7 +473,8 @@ impl eframe::App for Desktop {
         self.clients.poll();
         if !self.shell_started {
             self.shell_started = true;
-            match shell::Tray::create(context) {
+            let locale = i18n::of(context);
+            match shell::Tray::create(context, &locale) {
                 Ok(tray) => {
                     self.tray = Some(tray);
                     if self.background_requested {
@@ -473,15 +482,15 @@ impl eframe::App for Desktop {
                     }
                 }
                 Err(error) => {
-                    self.results.message(error.to_string());
+                    self.results.message(error);
                     shell::show(context);
                 }
             }
             // Only after the event loop runs: it replaces the menu macOS would otherwise name
             // after the executable file.
-            match shell::AppMenu::create() {
-                Ok(menu) => self._app_menu = menu,
-                Err(error) => self.shell_status = error.to_string(),
+            match shell::AppMenu::create(&locale) {
+                Ok(menu) => self.app_menu = menu,
+                Err(error) => self.shell_status = error.into(),
             }
             self.startup_request(None); // Read only; never enables autostart on launch.
         }
@@ -491,16 +500,12 @@ impl eframe::App for Desktop {
                     match result {
                         Ok(state) => {
                             self.startup_state = Some(state);
-                            self.shell_status = if state {
-                                "Login launch is registered. The OS can still disable it."
-                            } else {
-                                "Launch at login is off."
-                            }
-                            .into();
+                            self.shell_status =
+                                Text::from(if state { &m::LOGIN_ON } else { &m::LOGIN_OFF });
                         }
                         Err(error) => {
                             self.startup_state = None;
-                            self.shell_status = error.to_string();
+                            self.shell_status = error.into();
                         }
                     }
                     self.startup_pending = None;
@@ -508,8 +513,7 @@ impl eframe::App for Desktop {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.startup_state = None;
                     self.startup_pending = None;
-                    self.shell_status =
-                        "Login-registration worker stopped; status is unknown".into();
+                    self.shell_status = Text::from(&m::LOGIN_UNKNOWN);
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -550,11 +554,12 @@ impl eframe::App for Desktop {
             Ok(false) => {}
             Err(error) if !self.activation_failed => {
                 self.activation_failed = true;
-                self.shell_status = format!("Relaunching cannot show this window: {error}");
+                self.shell_status = Text::With(&m::RELAUNCH_FAILED, vec![("error", error.into())]);
             }
             Err(_) => {}
         }
-        context.request_repaint_after(std::time::Duration::from_secs(1));
+        self.follow_system_language(context);
+        context.request_repaint_after(TICK);
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.cancellation.store(true, Ordering::Release);
@@ -576,8 +581,49 @@ impl eframe::App for Desktop {
     }
 }
 impl Desktop {
+    /// Puts the window and the native menus in the language that applies now. The views keep
+    /// their state: only their words and their direction change.
+    fn show_language(&mut self, context: &egui::Context) {
+        i18n::show(context, self.languages.locale());
+        let locale = i18n::of(context);
+        if let Some(tray) = &self.tray {
+            tray.relabel(&locale);
+        }
+        if self.app_menu.is_some() {
+            match shell::AppMenu::create(&locale) {
+                Ok(menu) => self.app_menu = menu,
+                Err(error) => self.shell_status = error.into(),
+            }
+        }
+    }
+    /// Automatic follows a change of the system's languages. A frame may come much sooner than
+    /// the next look at them.
+    fn follow_system_language(&mut self, context: &egui::Context) {
+        if self.language_checked.elapsed() >= TICK {
+            self.language_checked = std::time::Instant::now();
+            if self.languages.refresh() {
+                self.show_language(context);
+            }
+        }
+    }
+    fn choose_language(&mut self, context: &egui::Context, choice: Option<Language>) {
+        self.language_error = self.languages.choose(&self.client.profile, choice).err();
+        self.show_language(context);
+        // The rest of this frame would still be in the language before.
+        context.request_discard("The language changed");
+    }
     fn body(&mut self, ui: &mut egui::Ui) {
         let context = ui.ctx().clone();
+        let language = i18n::of(&context).language();
+        // Everything in the window inherits both, its dialogs and menus too.
+        context.accesskit_node_builder(egui::accesskit_root_id(), |node| {
+            node.set_language(language.id());
+            node.set_text_direction(if language.is_rtl() {
+                egui::accesskit::TextDirection::RightToLeft
+            } else {
+                egui::accesskit::TextDirection::LeftToRight
+            });
+        });
         self.shortcuts(&context);
         self.sidebar_ui(ui);
         let palette = theme::palette(&context);
@@ -592,7 +638,9 @@ impl Desktop {
                         bottom: 16,
                     }),
             )
-            .show(ui, |ui| self.detail_ui(ui));
+            .show(ui, |ui| {
+                ui.with_layout(widgets::column(ui.ctx()), |ui| self.detail_ui(ui));
+            });
         widgets::focus_ring(&context);
     }
     fn shortcuts(&mut self, context: &egui::Context) {
@@ -621,7 +669,14 @@ impl Desktop {
     fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
         let palette = theme::palette(ui.ctx());
         let compact = ui.available_width() < COMPACT_WIDTH;
-        egui::Panel::left("sidebar")
+        let t = i18n::of(ui.ctx());
+        // At the edge the language starts from.
+        let panel = if t.is_rtl() {
+            egui::Panel::right("sidebar")
+        } else {
+            egui::Panel::left("sidebar")
+        };
+        panel
             .resizable(false)
             .exact_size(if compact { 56.0 } else { 212.0 })
             .frame(
@@ -635,63 +690,65 @@ impl Desktop {
                     }),
             )
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                     node.set_role(egui::accesskit::Role::Navigation);
-                    node.set_label("Areas".to_owned());
+                    node.set_label(t.get(&m::NAV_AREAS));
                 });
-                ui.horizontal(|ui| {
-                    widgets::monogram(ui, 20.0);
-                    if !compact {
-                        ui.label(
-                            egui::RichText::new("Huda")
-                                .font(egui::FontId::new(15.0, theme::semibold())),
-                        );
-                    }
-                });
-                ui.add_space(10.0);
-                for (title, tabs) in Tab::GROUPS {
-                    if !compact {
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(title)
-                                .font(theme::section_title())
-                                .color(palette.secondary),
-                        );
-                        ui.add_space(2.0);
-                    } else {
-                        ui.add_space(8.0);
-                    }
-                    for tab in tabs {
-                        let selected = self.tab == *tab;
-                        if widgets::sidebar_row(ui, tab.icon(), tab.title(), selected, compact)
-                            .clicked()
-                        {
-                            self.tab = *tab;
-                        }
-                    }
-                }
+                ui.with_layout(widgets::column(ui.ctx()), |ui| self.areas_ui(ui, compact));
             });
+    }
+    fn areas_ui(&mut self, ui: &mut egui::Ui, compact: bool) {
+        let palette = theme::palette(ui.ctx());
+        let t = i18n::of(ui.ctx());
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            widgets::monogram(ui, 20.0);
+            if !compact {
+                ui.label(
+                    egui::RichText::new(huda::APP_NAME)
+                        .font(egui::FontId::new(15.0, theme::semibold())),
+                );
+            }
+        });
+        ui.add_space(10.0);
+        for (title, tabs) in Tab::GROUPS {
+            if !compact {
+                ui.add_space(6.0);
+                widgets::label(
+                    ui,
+                    egui::RichText::new(t.get(title))
+                        .font(theme::section_title())
+                        .color(palette.secondary),
+                );
+                ui.add_space(2.0);
+            } else {
+                ui.add_space(8.0);
+            }
+            for tab in tabs {
+                let selected = self.tab == *tab;
+                if widgets::sidebar_row(ui, tab.icon(), t.get(tab.title()), selected, compact)
+                    .clicked()
+                {
+                    self.tab = *tab;
+                }
+            }
+        }
     }
     fn detail_ui(&mut self, ui: &mut egui::Ui) {
         if self.tab == Tab::Clients {
             self.clients.open();
         }
-        widgets::page_header(ui, self.tab.title(), self.tab.subtitle());
+        let t = i18n::of(ui.ctx());
+        widgets::page_header(ui, t.get(self.tab.title()), t.get(self.tab.subtitle()));
         if self.pending.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(
-                    self.pending_setup
-                        .map_or("Request in progress", Setup::progress),
-                );
-                if ui
-                    .add_enabled(
-                        self.pending_setup.is_none(),
-                        egui::Button::new("Cancel Request"),
-                    )
-                    .clicked()
-                {
+                let progress = self
+                    .pending_setup
+                    .map_or(&m::REQUEST_PROGRESS, Setup::progress);
+                widgets::label(ui, t.get(progress));
+                let cancellable = self.pending_setup.is_none();
+                if widgets::button_enabled(ui, cancellable, t.get(&m::REQUEST_CANCEL)).clicked() {
                     self.cancellation.store(true, Ordering::Release);
                 }
             });
@@ -722,16 +779,17 @@ impl Desktop {
         let Some(setup) = self.setup() else {
             return;
         };
+        let t = i18n::of(ui.ctx());
         widgets::section(ui, None, |section| {
             section.row(|ui| {
                 widgets::row_with_trailing(
                     ui,
                     |ui| {
-                        widgets::row_title(ui, setup.title());
-                        widgets::row_detail(ui, setup.detail());
+                        widgets::row_title(ui, t.get(setup.title()));
+                        widgets::row_detail(ui, t.get(setup.detail()));
                     },
                     |ui| {
-                        if widgets::primary_button(ui, setup.action()).clicked() {
+                        if widgets::primary_button(ui, t.get(setup.action())).clicked() {
                             self.run_setup(setup);
                         }
                     },
@@ -740,144 +798,141 @@ impl Desktop {
         });
     }
     fn space_ui(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::of(ui.ctx());
         // One primary action: before setup, that is setup.
         let needs_setup = self.needs_setup();
         ui.horizontal(|ui| {
+            let explore = t.get(&m::SPACE_EXPLORE);
             let explore = if needs_setup {
-                ui.button("Explore Relations")
+                widgets::button(ui, explore)
             } else {
-                widgets::primary_button(ui, "Explore Relations")
+                widgets::primary_button(ui, explore)
             };
             if explore.clicked() {
                 self.submit("explore_relations", json!({}));
             }
-            if ui.button("Registered Types").clicked() {
+            if widgets::button(ui, t.get(&m::SPACE_TYPES)).clicked() {
                 self.submit("list_relation_types", json!({}));
             }
-            if ui.button("Review Proposals").clicked() {
+            if widgets::button(ui, t.get(&m::SPACE_PROPOSALS)).clicked() {
                 self.submit("list_proposals", json!({}));
             }
         });
-        widgets::row_detail(
-            ui,
-            "Relations are primary · Evidence is optional · Context never grants permission",
-        );
+        widgets::row_detail(ui, t.get(&m::SPACE_HINT));
     }
     fn ask_ui(&mut self, ui: &mut egui::Ui) {
-        let question = ui.add(
-            egui::TextEdit::multiline(&mut self.question)
-                .hint_text("What does Project A depend on in production?")
+        let t = i18n::of(ui.ctx());
+        let example = bidi::hint(ui, t.get(&m::ASK_EXAMPLE));
+        let id = ui.make_persistent_id("question");
+        let question = bidi::field(ui, id, &mut self.question, bidi::Kind::Text, |field| {
+            field
+                .hint_text(example)
                 .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
-        widgets::labelled(&question, "Question");
+                .desired_width(f32::INFINITY)
+        });
+        widgets::labelled(&question, t.get(&m::ASK_QUESTION));
         ui.horizontal(|ui| {
-            let caption = ui.label("Language");
+            let caption = widgets::label(ui, t.get(&m::ASK_LANGUAGE));
             ui.add(egui::TextEdit::singleline(&mut self.language).desired_width(48.0))
                 .labelled_by(caption.id);
-            let expansion = egui::ComboBox::from_id_salt("expansion")
-                .selected_text(expansion_label(&self.expansion))
-                .show_ui(ui, |ui| {
-                    for value in ["off", "suggest", "auto"] {
-                        ui.selectable_value(
-                            &mut self.expansion,
-                            value.into(),
-                            expansion_label(value),
-                        );
-                    }
-                });
-            widgets::labelled(&expansion.response, "Research");
-            if widgets::primary_button(ui, "Ask Huda").clicked() {
+            let research = [
+                ("off", &m::ASK_RESEARCH_OFF),
+                ("suggest", &m::ASK_RESEARCH_SUGGEST),
+                ("auto", &m::ASK_RESEARCH_AUTO),
+            ]
+            .map(|(value, label)| (value.to_owned(), t.get(label).to_owned()));
+            widgets::picker(
+                ui,
+                "expansion",
+                t.get(&m::ASK_RESEARCH),
+                150.0,
+                &mut self.expansion,
+                &research,
+            );
+            if widgets::primary_button(ui, t.get(&m::ASK_TITLE)).clicked() {
                 self.submit(
                     "ask_huda",
                     json!({"question": self.question, "language": self.language, "expansion_mode": self.expansion}),
                 );
             }
         });
-        widgets::row_detail(
-            ui,
-            "No model: structured graph queries still work. Async expansion returns a job ID; inspect the job and re-ask with expansion off after completion.",
-        );
+        widgets::row_detail(ui, t.get(&m::ASK_HINT));
     }
     fn operation_ui(&mut self, ui: &mut egui::Ui) {
-        widgets::row_detail(
-            ui,
-            "Advanced JSON forms use the actual handler schemas (`huda contracts`). Refresh status to obtain the current policy epoch. Publication validates roles, scope, versions and consent in Core.",
-        );
+        let t = i18n::of(ui.ctx());
+        widgets::row_detail(ui, t.get(&m::OPERATION_HINT));
         if self.tab == Tab::Sources {
-            widgets::row_detail(
-                ui,
-                "Provider permissions are independent: may_fetch, auto_register_provider_types, auto_admit_structured, auto_admit_semantic. Public search terms require explicit approval. Raw questions are never automatically approved for disclosure.",
-            );
+            widgets::row_detail(ui, t.get(&m::OPERATION_PROVIDERS));
         }
         ui.add_space(4.0);
-        let authorized = self.operation.clone();
-        let operation = egui::ComboBox::from_id_salt("operation")
-            .width(280.0)
-            .selected_text(self.operation.as_str())
-            .show_ui(ui, |ui| {
-                for operation in huda::api::contracts::OPERATIONS {
-                    ui.selectable_value(&mut self.operation, operation.name.into(), operation.name);
-                }
-            });
-        widgets::labelled(&operation.response, "Operation");
+        let operations: Vec<(String, String)> = huda::api::contracts::OPERATIONS
+            .iter()
+            .map(|operation| (operation.name.to_owned(), operation.name.to_owned()))
+            .collect();
         // An authorization covers the operation and the JSON it was given for, no other.
-        if self.operation != authorized {
+        if widgets::picker(
+            ui,
+            "operation",
+            t.get(&m::OPERATION),
+            280.0,
+            &mut self.operation,
+            &operations,
+        )
+        .changed()
+        {
             self.confirm_mutation = false;
         }
         egui::ScrollArea::vertical()
             .id_salt("editor")
             .max_height(180.0)
             .show(ui, |ui| {
-                let input = ui.add(
-                    egui::TextEdit::multiline(&mut self.draft)
-                        .code_editor()
-                        .desired_rows(7)
-                        .desired_width(f32::INFINITY),
-                );
+                let id = ui.make_persistent_id("draft");
+                let input = bidi::field(ui, id, &mut self.draft, bidi::Kind::Code, |field| {
+                    field.desired_rows(7).desired_width(f32::INFINITY)
+                });
                 if input.changed() {
                     self.confirm_mutation = false;
                 }
-                widgets::labelled(&input, "Operation input as JSON");
+                widgets::labelled(&input, t.get(&m::OPERATION_INPUT));
             });
         let write = huda::api::contracts::OPERATIONS
             .iter()
             .any(|op| op.name == self.operation && !op.read_only);
         if write {
-            ui.checkbox(
+            widgets::checkbox(
+                ui,
                 &mut self.confirm_mutation,
-                "I explicitly authorize this operation with the displayed JSON and current policy/version",
+                t.get(&m::OPERATION_AUTHORIZE),
             );
         }
         ui.add_enabled_ui(!write || self.confirm_mutation, |ui| {
-            if widgets::primary_button(ui, "Run Operation").clicked() {
+            if widgets::primary_button(ui, t.get(&m::OPERATION_RUN)).clicked() {
                 match serde_json::from_str(&self.draft) {
                     Ok(value) => {
                         let operation = self.operation.clone();
                         self.submit(&operation, value);
                     }
-                    Err(_) => self
-                        .results
-                        .message("The request is not valid JSON. No operation was sent."),
+                    Err(_) => self.results.message(&m::OPERATION_INVALID),
                 }
             }
         });
     }
     fn diagnostics_ui(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::of(ui.ctx());
         let mut asked = None;
         widgets::section(ui, None, |section| {
             for (title, detail, label, operation) in [
-                ("Core", "Health and current epochs.", "Check Core", "status"),
+                (&m::CORE_NAME, &m::CORE_DETAIL, &m::CORE_CHECK, "status"),
                 (
-                    "Providers",
-                    "What each knowledge provider may do.",
-                    "Check Providers",
+                    &m::PROVIDERS_NAME,
+                    &m::PROVIDERS_DETAIL,
+                    &m::PROVIDERS_CHECK,
                     "get_knowledge_providers",
                 ),
                 (
-                    "Bridge",
-                    "Explicitly configured MCP reads.",
-                    "Check Bridge",
+                    &m::BRIDGE_NAME,
+                    &m::BRIDGE_DETAIL,
+                    &m::BRIDGE_CHECK,
                     "bridge_status",
                 ),
             ] {
@@ -885,11 +940,11 @@ impl Desktop {
                     widgets::row_with_trailing(
                         ui,
                         |ui| {
-                            widgets::row_title(ui, title);
-                            widgets::row_detail(ui, detail);
+                            widgets::row_title(ui, t.get(title));
+                            widgets::row_detail(ui, t.get(detail));
                         },
                         |ui| {
-                            if ui.button(label).clicked() {
+                            if widgets::button(ui, t.get(label)).clicked() {
                                 asked = Some(operation);
                             }
                         },
@@ -900,37 +955,75 @@ impl Desktop {
         if let Some(operation) = asked {
             self.submit(operation, json!({}));
         }
-        widgets::row_detail(
+        widgets::row_detail(ui, t.get(&m::BACKUP_HINT));
+    }
+    /// The language of the interface: what was chosen, and what is on screen because of it.
+    fn language_row(&self, ui: &mut egui::Ui) -> Option<Option<Language>> {
+        let t = i18n::of(ui.ctx());
+        let mut choice = self.languages.choice();
+        let detail = if choice.is_none() {
+            t.with(
+                &m::LANGUAGE_FOLLOWS,
+                &[("language", t.language().native_name())],
+            )
+        } else {
+            t.get(&m::LANGUAGE_CHOSEN).to_owned()
+        };
+        let automatic = (None, t.get(&m::LANGUAGE_AUTOMATIC).to_owned());
+        let options: Vec<(Option<Language>, String)> = std::iter::once(automatic)
+            .chain(Language::ALL.map(|language| (Some(language), language.native_name().into())))
+            .collect();
+        let mut changed = false;
+        widgets::row_with_trailing(
             ui,
-            "Backup uses the shared `backup` handler. No wipe, destructive repair, restore-overwrite or uninstall erasure is offered.",
+            |ui| {
+                widgets::row_title(ui, t.get(&m::LANGUAGE));
+                widgets::row_detail(ui, &detail);
+                if let Some(error) = &self.language_error {
+                    let error = t.error(error);
+                    let unsaved = t.with(&m::LANGUAGE_UNSAVED, &[("error", &error)]);
+                    widgets::row_caution(ui, widgets::Tone::Problem, &unsaved);
+                }
+            },
+            |ui| {
+                changed = widgets::picker(
+                    ui,
+                    "interface-language",
+                    t.get(&m::LANGUAGE),
+                    160.0,
+                    &mut choice,
+                    &options,
+                )
+                .changed();
+            },
         );
+        changed.then_some(choice)
     }
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::of(ui.ctx());
         let mut startup = None;
         let mut check = false;
         let mut quit = false;
         let mut quit_with_core = false;
-        widgets::section(ui, Some("Startup"), |section| {
+        let language =
+            widgets::section(ui, None, |section| section.row(|ui| self.language_row(ui)));
+        widgets::section(ui, Some(t.get(&m::STARTUP)), |section| {
             section.row(|ui| {
                 widgets::row_with_trailing(
                     ui,
                     |ui| {
-                        widgets::row_title(ui, "Launch at Login");
-                        widgets::row_detail(ui, &self.shell_status);
+                        widgets::row_title(ui, t.get(&m::LOGIN_TITLE));
+                        widgets::row_detail(ui, &t.say(&self.shell_status));
                     },
                     |ui| {
-                        check = ui
-                            .add_enabled(
-                                self.startup_pending.is_none(),
-                                egui::Button::new("Check Again"),
-                            )
-                            .clicked();
+                        let idle = self.startup_pending.is_none();
+                        check = widgets::button_enabled(ui, idle, t.get(&m::LOGIN_CHECK)).clicked();
                         let mut enabled = self.startup_state.unwrap_or(false);
-                        let ready = self.startup_state.is_some() && self.startup_pending.is_none();
+                        let ready = self.startup_state.is_some() && idle;
                         if ui
                             .add_enabled(
                                 ready,
-                                widgets::Switch::new(&mut enabled, "Launch at Login"),
+                                widgets::Switch::new(&mut enabled, t.get(&m::LOGIN_TITLE)),
                             )
                             .changed()
                         {
@@ -943,50 +1036,44 @@ impl Desktop {
                 widgets::row_with_trailing(
                     ui,
                     |ui| {
-                        widgets::row_title(ui, "Keep Running After Close");
-                        widgets::row_detail(ui, "For this session. Huda stays in the tray.");
+                        widgets::row_title(ui, t.get(&m::KEEP_RUNNING));
+                        widgets::row_detail(ui, t.get(&m::KEEP_RUNNING_DETAIL));
                     },
                     |ui| {
                         ui.add_enabled(
                             self.tray.is_some(),
-                            widgets::Switch::new(
-                                &mut self.keep_running,
-                                "Keep Running After Close",
-                            ),
+                            widgets::Switch::new(&mut self.keep_running, t.get(&m::KEEP_RUNNING)),
                         );
                     },
                 );
             });
         });
-        widgets::section(ui, Some("This Profile"), |section| {
+        widgets::section(ui, Some(t.get(&m::PROFILE)), |section| {
             section.row(|ui| {
-                widgets::row_title(
-                    ui,
-                    if self.client.profile.database().exists() {
-                        "Initialized"
-                    } else {
-                        "Not initialized"
-                    },
-                );
+                let state = if self.client.profile.database().exists() {
+                    &m::PROFILE_INITIALIZED
+                } else {
+                    &m::PROFILE_NOT_INITIALIZED
+                };
+                widgets::row_title(ui, t.get(state));
                 widgets::row_detail(ui, &self.client.profile.directory().display().to_string());
             });
         });
-        widgets::section(ui, Some("About"), |section| {
+        widgets::section(ui, Some(t.get(&m::ABOUT)), |section| {
             section.row(|ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     widgets::monogram(ui, 36.0);
-                    ui.vertical(|ui| {
+                    ui.with_layout(widgets::column(ui.ctx()), |ui| {
                         ui.label(
                             egui::RichText::new(huda::APP_NAME)
                                 .font(egui::FontId::new(15.0, theme::semibold())),
                         );
-                        ui.label(huda::DESCRIPTION);
-                        widgets::row_detail(
-                            ui,
-                            &format!("Version {} · {}", huda::VERSION, huda::APP_ID),
-                        );
-                        widgets::row_detail(ui, &format!("MIT License · {}", huda::COPYRIGHT));
+                        widgets::label(ui, t.known(huda::DESCRIPTION));
+                        let version = [("version", huda::VERSION), ("id", huda::APP_ID)];
+                        widgets::row_detail(ui, &t.with(&m::ABOUT_VERSION, &version));
+                        let license = [("copyright", huda::COPYRIGHT)];
+                        widgets::row_detail(ui, &t.with(&m::ABOUT_LICENSE, &license));
                     });
                 });
             });
@@ -994,36 +1081,31 @@ impl Desktop {
                 widgets::row_with_trailing(
                     ui,
                     |ui| {
-                        widgets::row_title(ui, "Quit Huda");
-                        widgets::row_detail(
-                            ui,
-                            "Quitting the desktop never stops a Core that serves another client.",
-                        );
+                        widgets::row_title(ui, t.get(&m::QUIT));
+                        widgets::row_detail(ui, t.get(&m::QUIT_DETAIL));
                     },
-                    |ui| quit = ui.button("Quit Huda").clicked(),
+                    |ui| quit = widgets::button(ui, t.get(&m::QUIT)).clicked(),
                 );
             });
             section.row(|ui| {
                 widgets::row_with_trailing(
                     ui,
                     |ui| {
-                        widgets::row_title(ui, shell::QUIT_WITH_CORE);
-                        widgets::row_detail(
-                            ui,
-                            "Also ends the Core, for every program that uses it, for example before an update. AI clients start their own part of Huda; quit them to end it.",
-                        );
+                        widgets::row_title(ui, t.get(&m::QUIT_WITH_CORE));
+                        widgets::row_detail(ui, t.get(&m::QUIT_WITH_CORE_DETAIL));
                     },
                     |ui| {
-                        quit_with_core = ui
-                            .add_enabled(
-                                self.stopping.is_none(),
-                                egui::Button::new(shell::QUIT_WITH_CORE),
-                            )
-                            .clicked();
+                        let idle = self.stopping.is_none();
+                        quit_with_core =
+                            widgets::button_enabled(ui, idle, t.get(&m::QUIT_WITH_CORE)).clicked();
                     },
                 );
             });
         });
+        if let Some(choice) = language {
+            let context = ui.ctx().clone();
+            self.choose_language(&context, choice);
+        }
         if let Some(enabled) = startup {
             self.startup_request(Some(enabled));
         }
@@ -1037,13 +1119,6 @@ impl Desktop {
         if quit_with_core {
             self.quit_with_core();
         }
-    }
-}
-fn expansion_label(value: &str) -> &'static str {
-    match value {
-        "suggest" => "Suggest research",
-        "auto" => "Expand automatically under existing consent",
-        _ => "Graph only",
     }
 }
 #[derive(Parser)]
@@ -1113,6 +1188,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 args.background,
                 context.egui_ctx.clone(),
                 instance,
+                i18n::system_languages,
             )))
         }),
     )?;
@@ -1121,8 +1197,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// Set once the desktop window starts; a failure before it is shown in a window of its own.
 static GUI_STARTED: AtomicBool = AtomicBool::new(false);
 /// GUI launches (Finder, login items, the Windows subsystem) have no visible stderr. If the
-/// window system itself cannot start, only stderr and the exit code remain.
-fn show_startup_error(message: String) {
+/// window system itself cannot start, only stderr and the exit code remain. The profile may be
+/// what failed, so the window follows the system's language and not a saved choice.
+fn show_startup_error(message: Text) {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id(huda::APP_ID)
@@ -1130,13 +1207,31 @@ fn show_startup_error(message: String) {
             .with_inner_size([520.0, 200.0]),
         ..Default::default()
     };
-    let _ = eframe::run_ui_native(huda::APP_NAME, options, move |ui, _| {
-        ui.heading("Huda could not start");
-        ui.label(&message);
-        if ui.button("Quit Huda").clicked() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    });
+    let locale = Languages::load(None, i18n::system_languages).locale();
+    let _ = eframe::run_native(
+        huda::APP_NAME,
+        options,
+        Box::new(move |context| {
+            theme::apply(&context.egui_ctx);
+            i18n::show(&context.egui_ctx, locale);
+            Ok(Box::new(StartupError(message)))
+        }),
+    );
+}
+struct StartupError(Text);
+impl eframe::App for StartupError {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let t = i18n::of(ui.ctx());
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.with_layout(widgets::column(ui.ctx()), |ui| {
+                widgets::label(ui, egui::RichText::new(t.get(&m::START_FAILED)).heading());
+                widgets::label(ui, t.say(&self.0));
+                if widgets::button(ui, t.get(&m::QUIT)).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+    }
 }
 fn main() -> std::process::ExitCode {
     match run() {
@@ -1144,7 +1239,11 @@ fn main() -> std::process::ExitCode {
         Err(error) => {
             eprintln!("Huda: {error}");
             if !GUI_STARTED.load(Ordering::Acquire) {
-                show_startup_error(error.to_string());
+                let message = error.downcast_ref::<huda::error::Error>().map_or_else(
+                    || Text::Verbatim(error.to_string()),
+                    |error| error.clone().into(),
+                );
+                show_startup_error(message);
             }
             std::process::ExitCode::FAILURE
         }
@@ -1152,5 +1251,7 @@ fn main() -> std::process::ExitCode {
 }
 #[cfg(test)]
 mod accessibility_tests;
+#[cfg(test)]
+mod language_tests;
 #[cfg(test)]
 mod setup_tests;

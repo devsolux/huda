@@ -66,6 +66,9 @@ external services unless you explicitly configure and authorize it.
 - **Native desktop** — an egui application with a sidebar, light and dark appearances that follow
   the system, keyboard and screen-reader support, a tray menu, opt-in launch at login and
   single-instance activation.
+- **Six languages** — the desktop speaks English, German, Turkish, Spanish, French and Arabic,
+  which runs from right to left. It follows your system's preferred languages until you choose one
+  in Settings. The command line, MCP and REST stay in English.
 - **Graph view** — relations as a list, a graph or exact JSON. In the graph every relation is a
   node joined to each party by a line named for its role, so relations with more than two parties
   draw truthfully, and negations, plans and proposals differ in shape and word. The same data

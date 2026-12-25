@@ -5,6 +5,8 @@
 mod layout;
 mod model;
 
+use crate::bidi;
+use crate::i18n::{self, Language, Locale, messages as m};
 use crate::results;
 use crate::theme::{self, Palette};
 use crate::widgets;
@@ -54,6 +56,8 @@ pub struct Graph {
     follow: bool,
     /// The model changed since the layout last saw it.
     changed: bool,
+    /// The language the model's names are in.
+    language: Language,
 }
 
 impl Default for Graph {
@@ -66,6 +70,7 @@ impl Default for Graph {
             scene: Rect::ZERO,
             follow: true,
             changed: false,
+            language: Language::English,
         }
     }
 }
@@ -75,20 +80,22 @@ struct Look {
     main: Arc<Galley>,
     caption: Option<Arc<Galley>>,
     size: Vec2,
+    /// The node starts from its right edge, like the language it is in.
+    rtl: bool,
 }
-
-const PLACEHOLDER: Color32 = Color32::PLACEHOLDER;
 
 impl Look {
     fn measure(ui: &Ui, node: &model::Node) -> Self {
-        let painter = ui.painter();
+        let t = i18n::of(ui.ctx());
+        let rtl = t.is_rtl();
+        let set = |text: &str, font: FontId| bidi::galley(ui, text, font, f32::INFINITY);
         match node.kind {
             Kind::Entity => {
-                let main =
-                    painter.layout_no_wrap(node.label.clone(), theme::headline(), PLACEHOLDER);
-                let caption = node.caption.as_ref().map(|caption| {
-                    painter.layout_no_wrap(caption.clone(), theme::subheadline(), PLACEHOLDER)
-                });
+                let main = set(&t.content(&node.label), theme::headline());
+                let caption = node
+                    .caption
+                    .as_ref()
+                    .map(|caption| set(caption, theme::subheadline()));
                 let width = caption
                     .as_ref()
                     .map_or(main.size().x, |c| c.size().x.max(main.size().x));
@@ -97,11 +104,12 @@ impl Look {
                     main,
                     caption,
                     size: vec2(width + 20.0, height + 12.0),
+                    rtl,
                 }
             }
             Kind::Relation => {
                 let font = FontId::new(12.0, theme::medium());
-                let main = painter.layout_no_wrap(node.label.clone(), font, PLACEHOLDER);
+                let main = set(&node.label, font);
                 Self {
                     size: vec2(
                         BAR + 8.0 + main.size().x + 22.0,
@@ -109,26 +117,19 @@ impl Look {
                     ),
                     main,
                     caption: None,
+                    rtl,
                 }
             }
             Kind::Literal => {
-                let main =
-                    painter.layout_no_wrap(node.label.clone(), theme::subheadline(), PLACEHOLDER);
+                let main = set(&t.content(&node.label), theme::subheadline());
                 Self {
                     size: main.size() + vec2(16.0, 8.0),
                     main,
                     caption: None,
+                    rtl,
                 }
             }
         }
-    }
-}
-
-fn plural(count: usize, one: &str, many: &str) -> String {
-    if count == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{count} {many}")
     }
 }
 
@@ -146,7 +147,7 @@ impl Graph {
     /// A new answer: a new graph, arranged from nothing.
     pub fn show(&mut self, value: &Value) {
         *self = Self {
-            model: Model::of(value).unwrap_or_default(),
+            model: Model::of(value, &Locale::default()).unwrap_or_default(),
             follow: true,
             changed: true,
             ..Self::default()
@@ -155,12 +156,19 @@ impl Graph {
 
     /// The same graph grown by an expansion: what was there keeps its place and selection.
     pub fn update(&mut self, value: &Value) {
-        self.model = Model::of(value).unwrap_or_default();
+        self.rename(value, &Locale::default());
         if let Some(key) = &self.selected
             && self.model.find(key).is_none()
         {
             self.selected = None;
         }
+    }
+
+    /// Names everything in another language. Places and the selection follow the keys, which no
+    /// language changes.
+    fn rename(&mut self, value: &Value, t: &Locale) {
+        self.model = Model::of(value, t).unwrap_or_default();
+        self.language = t.language();
         self.changed = true;
     }
 
@@ -188,8 +196,13 @@ impl Graph {
             .is_some_and(|node| self.layout.is_pinned(node))
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) -> Option<Action> {
+    /// Draws the graph of `value`, the answer it was last given.
+    pub fn ui(&mut self, ui: &mut Ui, value: &Value) -> Option<Action> {
         let mut action = None;
+        let t = i18n::of(ui.ctx());
+        if self.language != t.language() {
+            self.rename(value, &t);
+        }
         let looks: Vec<Look> = self
             .model
             .nodes
@@ -227,7 +240,7 @@ impl Graph {
                 let width = ui.available_width() - INSPECTOR - 12.0;
                 self.canvas_ui(ui, vec2(width, height), &looks, &mut action);
                 ui.add_space(12.0);
-                let column = egui::Layout::top_down(egui::Align::Min);
+                let column = widgets::column(ui.ctx());
                 ui.allocate_ui_with_layout(vec2(INSPECTOR, height), column, |ui| {
                     ui.set_width(INSPECTOR);
                     self.detail_ui(ui, &mut action);
@@ -244,22 +257,22 @@ impl Graph {
 
     fn toolbar_ui(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let mut summary = format!(
-                "{} · {}",
-                plural(self.model.entities(), "entity", "entities"),
-                plural(self.model.relations(), "relation", "relations")
-            );
+            let t = i18n::of(ui.ctx());
+            let mut summary = vec![
+                t.count(&m::ENTITIES, self.model.entities(), &[]),
+                t.count(&m::RELATIONS, self.model.relations(), &[]),
+            ];
             let hidden = self.model.hidden_relations + self.model.hidden_entities;
             if hidden > 0 {
-                summary.push_str(&format!(" · {hidden} more in the list, not drawn"));
+                summary.push(t.count(&m::GRAPH_HIDDEN, hidden, &[]));
             }
-            widgets::row_detail(ui, &summary);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Rearrange").clicked() {
+            widgets::row_detail(ui, &summary.join(" · "));
+            ui.with_layout(widgets::from_end(ui.ctx()), |ui| {
+                if widgets::button(ui, t.get(&m::GRAPH_REARRANGE)).clicked() {
                     self.layout.rearrange();
                     self.follow = true;
                 }
-                if ui.button("Fit").clicked() {
+                if widgets::button(ui, t.get(&m::GRAPH_FIT)).clicked() {
                     self.follow = true;
                 }
             });
@@ -316,6 +329,7 @@ impl Graph {
     }
 
     fn detail_ui(&self, ui: &mut Ui, action: &mut Option<Action>) {
+        let t = i18n::of(ui.ctx());
         let Some(node) = self
             .selected
             .as_deref()
@@ -324,11 +338,8 @@ impl Graph {
         else {
             widgets::section(ui, None, |section| {
                 section.row(|ui| {
-                    widgets::row_title(ui, "Nothing selected");
-                    widgets::row_detail(
-                        ui,
-                        "Select an entity or a relation to see it here. Drag a node to move it, scroll or pinch to zoom, and double-click an entity to add its relations.",
-                    );
+                    widgets::row_title(ui, t.get(&m::GRAPH_NOTHING));
+                    widgets::row_detail(ui, t.get(&m::GRAPH_NOTHING_DETAIL));
                 });
             });
             return;
@@ -337,42 +348,39 @@ impl Graph {
         let row = node.row.map(|row| &self.model.rows[row]);
         match (node.kind, row) {
             (Kind::Relation, Some(row)) => {
-                widgets::section(ui, Some("Relation"), |section| {
+                widgets::section(ui, Some(t.get(&m::GRAPH_RELATION)), |section| {
                     section.row(|ui| results::relation_ui(ui, row));
                     section.row(|ui| {
-                        if ui.button("Show in List").clicked() {
+                        if widgets::button(ui, t.get(&m::GRAPH_SHOW_IN_LIST)).clicked() {
                             *action = Some(Action::ShowInList(row.id.clone()));
                         }
                     });
                 });
             }
             (Kind::Literal, Some(row)) => {
-                widgets::section(ui, Some("Value"), |section| {
+                widgets::section(ui, Some(t.get(&m::GRAPH_VALUE)), |section| {
                     section.row(|ui| {
-                        widgets::row_title(ui, &node.full);
-                        widgets::row_detail(ui, &format!("A value of {}", row.title));
+                        widgets::row_title(ui, &t.content(&node.full));
+                        let relation = [("relation", row.title(&t))];
+                        widgets::row_detail(ui, &t.with(&m::GRAPH_VALUE_OF, &relation));
                     });
                 });
             }
             _ => {
-                widgets::section(ui, Some("Entity"), |section| {
+                widgets::section(ui, Some(t.get(&m::GRAPH_ENTITY)), |section| {
                     section.row(|ui| {
                         widgets::row_with_trailing(
                             ui,
                             |ui| {
-                                widgets::row_title(ui, &node.full);
-                                let mut detail = node.caption.clone().unwrap_or_default();
-                                if !detail.is_empty() {
-                                    detail.push_str(" · ");
-                                }
-                                detail.push_str(&format!(
-                                    "{} in this graph",
-                                    plural(self.model.degree(at), "relation", "relations")
-                                ));
-                                widgets::row_detail(ui, &detail);
+                                widgets::row_title(ui, &t.content(&node.full));
+                                let degree = self.model.degree(at);
+                                let mut detail: Vec<String> =
+                                    node.caption.iter().cloned().collect();
+                                detail.push(t.count(&m::GRAPH_DEGREE, degree, &[]));
+                                widgets::row_detail(ui, &detail.join(" · "));
                             },
                             |ui| {
-                                if widgets::primary_button(ui, "Expand").clicked() {
+                                if widgets::primary_button(ui, t.get(&m::GRAPH_EXPAND)).clicked() {
                                     *action = Some(Action::Expand(node.key.clone()));
                                 }
                             },
@@ -491,11 +499,8 @@ fn draw(
         let (a, b) = (link.relation, link.party);
         let start = edge(layout.position(a), looks[a].size / 2.0, layout.position(b));
         let end = edge(layout.position(b), looks[b].size / 2.0, layout.position(a));
-        let text = painter.layout_no_wrap(
-            link.role.clone(),
-            FontId::new(10.5, FontFamily::Proportional),
-            palette.secondary,
-        );
+        let font = FontId::new(10.5, FontFamily::Proportional);
+        let text = bidi::galley(ui, &link.role, font, f32::INFINITY);
         // A name that would cover a node is left to the inspector and the spoken name.
         if (end - start).length() < text.size().x + 12.0 {
             continue;
@@ -552,10 +557,18 @@ fn paint(
                 ring(Stroke::new(1.0, fade(palette.separator))),
                 StrokeKind::Outside,
             );
-            let mut at = rect.min + vec2(10.0, 6.0);
+            let start = |galley: &Galley| {
+                if look.rtl {
+                    rect.right() - 10.0 - galley.size().x
+                } else {
+                    rect.left() + 10.0
+                }
+            };
+            let top = rect.top() + 6.0;
+            let at = Pos2::new(start(&look.main), top);
             painter.galley(at, look.main.clone(), fade(palette.text));
             if let Some(caption) = &look.caption {
-                at.y += look.main.size().y;
+                let at = Pos2::new(start(caption), top + look.main.size().y);
                 painter.galley(at, caption.clone(), fade(palette.secondary));
             }
         }
@@ -592,7 +605,11 @@ fn paint(
                 );
             }
             let y = rect.center().y;
-            let left = rect.left() + 11.0;
+            let (left, text) = if look.rtl {
+                (rect.right() - 11.0 - BAR, rect.left() + 11.0)
+            } else {
+                (rect.left() + 11.0, rect.left() + 11.0 + BAR + 8.0)
+            };
             let bar = Stroke::new(3.0, fade(palette.crossbar));
             if negated {
                 painter.hline(left..=(left + BAR / 2.0 - 2.5), y, bar);
@@ -600,7 +617,7 @@ fn paint(
             } else {
                 painter.hline(left..=(left + BAR), y, bar);
             }
-            let text = Pos2::new(left + BAR + 8.0, y - look.main.size().y / 2.0);
+            let text = Pos2::new(text, y - look.main.size().y / 2.0);
             painter.galley(text, look.main.clone(), fade(palette.text));
         }
         Kind::Literal => {

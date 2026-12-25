@@ -97,12 +97,26 @@ pub const SECTION_CORNER: u8 = 9;
 
 const MEDIUM: &str = "huda-medium";
 const SEMIBOLD: &str = "huda-semibold";
+const ARABIC: &str = "huda-arabic";
+const ARABIC_MEDIUM: &str = "huda-arabic-medium";
+const ARABIC_SEMIBOLD: &str = "huda-arabic-semibold";
 
 pub fn medium() -> FontFamily {
     FontFamily::Name(MEDIUM.into())
 }
 pub fn semibold() -> FontFamily {
     FontFamily::Name(SEMIBOLD.into())
+}
+
+/// The family that holds only the Arabic face of the same weight. `bidi` sets Arabic in it, so
+/// that a space or a sign inside a phrase does not take it apart into another face.
+pub fn arabic(family: &FontFamily) -> FontFamily {
+    let name = match family {
+        FontFamily::Name(name) if **name == *MEDIUM => ARABIC_MEDIUM,
+        FontFamily::Name(name) if **name == *SEMIBOLD => ARABIC_SEMIBOLD,
+        _ => ARABIC,
+    };
+    FontFamily::Name(name.into())
 }
 
 /// A body-sized emphasis, the macOS Headline role.
@@ -127,6 +141,9 @@ struct Faces {
     mono: Option<FontData>,
 }
 
+/// The Arabic faces of the regular, medium and semibold weights.
+type Arabic = [FontData; 3];
+
 #[cfg(target_os = "macos")]
 fn weighted(bytes: &'static [u8], weight: f32) -> FontData {
     FontData::from_static(bytes).tweak(egui::FontTweak {
@@ -148,6 +165,31 @@ fn system_faces() -> Option<Faces> {
         semibold: weighted(bytes, 590.0),
         mono,
     })
+}
+
+#[cfg(target_os = "macos")]
+fn arabic_faces() -> Option<Arabic> {
+    let bytes: &'static [u8] = Vec::leak(std::fs::read("/System/Library/Fonts/SFArabic.ttf").ok()?);
+    Some([400.0, 510.0, 590.0].map(|weight| weighted(bytes, weight)))
+}
+
+/// Segoe UI holds Arabic itself.
+#[cfg(windows)]
+fn arabic_faces() -> Option<Arabic> {
+    let faces = system_faces()?;
+    Some([faces.regular, faces.medium, faces.semibold])
+}
+
+/// No Linux system promises an Arabic face, so Huda brings one.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn arabic_faces() -> Option<Arabic> {
+    let bytes = include_bytes!("../assets/fonts/NotoSansArabic.ttf");
+    Some([400.0, 500.0, 600.0].map(|weight| {
+        FontData::from_static(bytes).tweak(egui::FontTweak {
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]),
+            ..Default::default()
+        })
+    }))
 }
 
 #[cfg(windows)]
@@ -172,14 +214,17 @@ fn system_faces() -> Option<Faces> {
 }
 
 /// The emphasized families always exist, because drawing with an unknown family panics.
-fn definitions(faces: Option<Faces>) -> FontDefinitions {
+fn definitions(faces: Option<Faces>, arabic: Option<Arabic>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     let mut family = |name: &str, list: Vec<String>| {
         fonts.families.insert(FontFamily::Name(name.into()), list);
     };
     family(MEDIUM, fallback.clone());
-    family(SEMIBOLD, fallback);
+    family(SEMIBOLD, fallback.clone());
+    for name in [ARABIC, ARABIC_MEDIUM, ARABIC_SEMIBOLD] {
+        family(name, fallback.clone());
+    }
     if let Some(faces) = faces {
         for (name, face, target) in [
             ("system", faces.regular, FontFamily::Proportional),
@@ -199,6 +244,22 @@ fn definitions(faces: Option<Faces>) -> FontDefinitions {
                 list.insert(0, "system-mono".to_owned());
             }
         }
+    }
+    let beside = [FontFamily::Proportional, medium(), semibold()];
+    for (face, beside) in arabic.into_iter().flatten().zip(beside) {
+        let family = self::arabic(&beside);
+        let data = family.to_string();
+        fonts.font_data.insert(data.clone(), Arc::new(face));
+        fonts.families.insert(family, vec![data.clone()]);
+        // Also the last resort of the ordinary families, for a letter that egui sets itself.
+        if let Some(list) = fonts.families.get_mut(&beside) {
+            list.push(data);
+        }
+    }
+    if let Some(list) = fonts.families.get_mut(&FontFamily::Monospace)
+        && fonts.font_data.contains_key(ARABIC)
+    {
+        list.push(ARABIC.to_owned());
     }
     fonts
 }
@@ -271,7 +332,7 @@ fn style_for(context: &egui::Context, theme: Theme, palette: &Palette) {
 
 /// Installs the fonts and both appearances. The system chooses between them.
 pub fn apply(context: &egui::Context) {
-    context.set_fonts(definitions(system_faces()));
+    context.set_fonts(definitions(system_faces(), arabic_faces()));
     context.options_mut(|options| options.theme_preference = ThemePreference::System);
     style_for(context, Theme::Dark, &DARK);
     style_for(context, Theme::Light, &LIGHT);
@@ -367,9 +428,10 @@ mod tests {
 
     #[test]
     fn a_system_without_its_fonts_still_has_every_family() {
-        let fonts = definitions(None);
+        let fonts = definitions(None, None);
         for family in [medium(), semibold()] {
             assert!(!fonts.families[&family].is_empty());
+            assert!(!fonts.families[&arabic(&family)].is_empty());
         }
     }
 

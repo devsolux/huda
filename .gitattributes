@@ -17,5 +17,6 @@ Cargo.lock text eol=lf
 *.png binary
 *.ico binary
 *.icns binary
+*.ttf binary
 # The authoritative plan's byte hash must be identical on every native checkout.
 /assets/icons/source.png -text

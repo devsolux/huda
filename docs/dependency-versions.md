@@ -31,6 +31,8 @@ after the [2026-12-11 update](#2026-12-11-update) and the
 | auto-launch | 0.6.1 | https://docs.rs/auto-launch/latest/auto_launch/ |
 | tray-icon | 0.28.0 | https://docs.rs/tray-icon/latest/tray_icon/ |
 | eframe/egui | 0.38.1, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.1/eframe/trait.App.html |
+| sys-locale / unicode-bidi | 0.3.2 / 0.3.18, desktop only | https://docs.rs/sys-locale/latest/sys_locale/ · https://docs.rs/unicode-bidi/latest/unicode_bidi/ |
+| ICU4X: icu_locale_core, icu_plurals, icu_decimal | 2.4.0, desktop only | https://docs.rs/icu_plurals/latest/icu_plurals/ · https://docs.rs/icu_decimal/latest/icu_decimal/ |
 | reqwest | 0.13.5 | https://docs.rs/reqwest/latest/reqwest/ |
 | keyring | 4.2.0, `v1` facade | https://docs.rs/keyring/latest/keyring/v1/ |
 | rusqlite | 0.44.0, bundling SQLite 3.55.0 | https://docs.rs/rusqlite/latest/rusqlite/ |
@@ -769,3 +771,26 @@ copy with version 1.5.0:
   its window on Debian, Fedora and AlmaLinux.
 - Not run: Windows, Intel macOS, Linux x86_64, notarization, Azure signing, Sigstore, the GitHub
   attestation and publishing. Only a run on GitHub can show those.
+
+## 2026-12-25 languages of the desktop
+
+The `desktop` feature gains five exact pins, each the latest release on crates.io that day. The
+headless build uses none of them directly.
+
+- **sys-locale 0.3.2** reads the system's preferred languages in order.
+- **icu_locale_core, icu_plurals and icu_decimal 2.4.0** (ICU4X, Unicode-3.0 license) parse language
+  tags and hold the plural rules and number formats of CLDR. Their data is compiled in.
+- **unicode-bidi 0.3.18** orders mixed text. egui 0.38.1 shapes Arabic but sets it from left to right.
+
+`Cargo.lock` gains nine packages and changes no other: sys-locale, unicode-bidi, icu_plurals,
+icu_decimal, their data packages icu_plurals_data and icu_decimal_data, icu_locale_fallback,
+icu_locale_fallback_data and fixed_decimal 0.7.3. icu_locale_core was already there.
+
+The Linux desktop also carries **Noto Sans Arabic 2.012** (OFL 1.1, 845 kB), because no Linux system
+promises an Arabic font. `NOTICE.md` names its SHA-256, and the AppImage ships its license.
+
+**Verification** on native `aarch64-apple-darwin` and in the `linux/arm64` container:
+- Strict Clippy with all features and the desktop's tests passed on both, and the all-feature tests on
+  macOS. `make ci`, `make security` and `make audit` did not run.
+- For `x86_64-pc-windows-msvc` the desktop and its tests passed strict Clippy with stand-ins for the C
+  compiler. Nothing was linked or run there, and Intel macOS and Linux x86_64 were not checked.

@@ -91,6 +91,14 @@ launch writes the empty `desktop.activate` marker and exits, and the running des
 the marker within about a second and shows its window. A second `--background` launch exits
 without activating anything. The lease is released by the OS when the process ends.
 
+**Language.** Settings › Language is Automatic until a person chooses a language. Automatic reads the
+system's preferred languages at launch and about once a second after it, takes the first one Huda has,
+whatever its region, and falls back to English. A choice is saved as `desktop.language` in the profile
+folder, holds one of `en`, `de`, `tr`, `es`, `fr` and `ar`, and always wins; choosing Automatic removes
+the file. A value that is unknown or cannot be read counts as Automatic and is left as it is. If a
+choice cannot be saved, it holds until Huda quits, and Settings says so. The Core never reads this
+file, and nothing about the language is sent anywhere.
+
 macOS: install Huda.app outside a DMG/App Translocation before enabling login launch.
 auto-launch 0.6.1 escapes the path in the LaunchAgent plist. Linux: the
 entry starts the AppImage itself (`APPIMAGE`), not a file inside it. auto-launch still hardcodes

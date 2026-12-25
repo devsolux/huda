@@ -44,6 +44,13 @@ native desktop; its requests still reach the same on-demand Core. Closing/quit n
 Core serving another client. Native transport IO is under `runtime/transport/`; framing,
 scoped authentication, deadlines and dispatch remain shared in `runtime/ipc.rs`.
 
+`desktop/i18n/` owns the interface's words: the English messages, one JSON catalog for each other
+language, and the one rule that decides which is shown. `desktop/bidi.rs` arranges right-to-left
+text, which egui shapes but does not order. Both belong to the desktop alone. The Core, the command
+line, MCP and REST keep their English texts and codes; the desktop translates the ones it knows by
+their exact words and shows any other as it came. The saved choice is one small private file of the
+profile, read and written through `runtime/profile.rs`.
+
 Product identity is Huda / `com.devsolux.huda`, on every system and in development runs. Every
 name a person sees says Huda: the macOS app menu is built by the desktop, because the default one is
 named after the executable file. `huda` and `huda-desktop` stay distinct file names, because the

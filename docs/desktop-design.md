@@ -43,7 +43,8 @@ Type is the system face with the macOS styles: Title 1 22, Title 2 17, Title 3 1
 Subheadline 11.
 SF is read at launch from the system with its text optical size, because its default is the
 display cut. Windows uses Segoe UI. Linux keeps the bundled faces, because finding the system's
-font needs a dependency this app does not otherwise have.
+font needs a dependency this app does not otherwise have. Arabic is set in SF Arabic on macOS, in
+Segoe UI on Windows and in the bundled Noto Sans Arabic on Linux.
 
 Status is a glyph and a word as well as a color (`accessibility.md`). Only an observed tool call
 earns a client the good tone.
@@ -82,13 +83,39 @@ hears an entity as "Project A, Project, 2 relations in this graph" and a relatio
 and its role, negation first. The box a reader is given is the one on screen, whatever the pan and
 zoom, and so is the focus ring.
 
+## Languages
+
+The interface speaks English, German, Turkish, Spanish of Spain, French and Modern Standard Arabic.
+
+- **Which one.** A choice in Settings always wins. Automatic takes the first of the system's preferred
+  languages that Huda has, whatever its region, and English when there is none. What was detected is
+  shown ("Active now: …") but never saved as a choice.
+- **Voice.** English is the source and the fallback. German says du, Turkish sen, Spanish tú and
+  French vous. A test refuses the other form of address.
+- **Messages.** `desktop/i18n/messages.rs` holds every sentence in English, and each JSON file beside
+  it one language. A message is a whole sentence with named placeholders, and a counted one has every
+  plural form its language needs. Numbers use the digits and separators of the person's region. A
+  message that a file lacks reads in English, and nothing else changes. To add one, write it in
+  `messages.rs` first; the tests then name the files that lack it.
+- **What stays.** Names, identifiers, operation names, JSON and a person's own words are never
+  translated. An error keeps its code; one without a translation gets a translated sentence for its
+  kind, followed by the Core's English words. The relation types and roles that Huda defines are
+  translated, and those of others are not.
+- **Right to left.** In Arabic the sidebar, rows, menus, sheets and their buttons are mirrored, and
+  each node of a graph starts from its right. The arrangement of a graph, the logo, JSON and paths are
+  not mirrored. Each inserted value keeps its own direction, so a path cannot reorder the sentence
+  around it, and a text field follows the first letter typed into it.
+- **Changing it** changes the words and the direction of what is on screen, including an open sheet
+  and the last answer, and keeps the area, everything entered and the focus.
+
 ## Keyboard
 
 Command with 1 to 8 selects an area in sidebar order, Command-Comma opens Settings, and Escape
 closes a sheet. Tab moves through every control in reading order, Space or Return activates the
 one in focus, and one ring shows where focus is, because egui draws a focused button like a
 hovered one. A sheet keeps Tab inside it and opens with focus on Cancel, so a stray keypress never
-makes a change a person has not read.
+makes a change a person has not read. A list of choices opens on the current one, the arrow keys move
+through it, and the focus returns to its button after a choice.
 
 ## Screen readers
 
@@ -104,6 +131,7 @@ What a reader receives is designed, not left to defaults:
 - **Structure.** Each area has one level 1 heading and titled sections below it. The sidebar is a
   navigation landmark that says where you are, and it keeps its names when it shrinks to icons.
 - **Sheets** are modal dialogs named after their task, so nothing behind them is reached.
+- **Language.** The window says which language and direction it has, so a reader picks the right voice.
 - **Results announce themselves.** A problem interrupts and anything else waits its turn, because
   that line may be the only sign that something happened.
 - **Meaning before detail.** A negated relation is read as "Not, Depends on" before its parties,
@@ -126,6 +154,9 @@ Each of these departs from a guideline, and is recorded rather than hidden.
 | Reduce Motion and Increase Contrast are not read | `accessibility.md` | eframe does not expose them. Motion is limited to 0.1 s, and surfaces are opaque |
 | Graph lines may cross | Judgment | The force layout does not minimise crossings. Selecting a node brings its own lines forward; a layered layout for hierarchies such as "depends on" would be a second arrangement |
 | Graph keyboard moves by position | `accessibility.md` | Arrow keys follow egui's spatial focus, not the lines of the graph. Each node's name says what it joins, and the list reads in order |
+| Scroll bars stay at the right in Arabic | Judgment | egui draws them there only. The content keeps clear of them |
+| A label with right-to-left text cannot be selected | Judgment | egui selects from left to right only. An Arabic answer is shown in a read-only field, where it can be selected and copied |
+| Translations not yet read by native speakers | Judgment | Tests check that they are complete and keep one form of address, not how they read |
 | Role order is alphabetical | Judgment | Roles are unordered in the data, so "Dependency, Dependent" can read backwards. Each role is labelled, so it is never wrong. A reading order would belong in the relation type registry |
 
 ## Verification
@@ -140,3 +171,10 @@ The graph was drawn the same way, from sample data through the real view, in lig
 with a selection, by rasterizing the app's own tessellated output without a window. Its tests
 click nodes through the tree a reader is given, so a box in the wrong place fails them. It has not
 been driven against a live Core or with a trackpad.
+
+The languages were looked at in the same way. In Arabic these were Relation Space as a list and a
+graph, Ask, Editor, Sources, MCP Clients and Settings, with a menu, a sheet, mixed text and the narrow
+window; in each other language one or two areas. `desktop/language_tests.rs` reads every area in all six,
+in the default and the smallest window. The tests ran on macOS and Linux, both arm64. The code for
+Windows was only type-checked. Nobody has yet looked at Arabic in Segoe UI or at the native menus in
+another language.

@@ -4,6 +4,14 @@
 
 ### Added
 
+- **The desktop speaks six languages:** English, German, Turkish, Spanish (Spain), French and Arabic,
+  with a complete right-to-left layout. It follows the first of the system's preferred languages that
+  it has, also when that changes, and otherwise uses English. **Settings › Language** chooses another
+  one at once, without losing the current screen or anything entered, and **Automatic** goes back to
+  the system. The choice is kept in the profile. The command line, MCP, REST and log output stay in
+  English, and names, identifiers and JSON are never translated. New dependencies of the desktop:
+  sys-locale 0.3.2, ICU4X 2.4.0 and unicode-bidi 0.3.18. The Linux desktop now carries the font Noto
+  Sans Arabic. See `docs/desktop-design.md`, Languages.
 - Releases for Linux on aarch64 and Windows on arm64.
 - SoluxHub, the DevSolux launcher, installs and updates Huda on macOS, Linux and Windows. The macOS
   app is packed for it as `Huda-<version>-macos-<aarch64|x86_64>.app.tar.gz`, and the Windows

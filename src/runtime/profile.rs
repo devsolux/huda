@@ -3,6 +3,8 @@ use crate::error::{Error, Result, require};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+const DESKTOP_LANGUAGE: &str = "desktop.language";
+
 #[derive(Clone, Debug)]
 pub struct Profile {
     pub(crate) directory: PathBuf,
@@ -171,7 +173,7 @@ impl Profile {
         options.open(self.directory.join("desktop.activate"))?;
         Ok(())
     }
-    /// A small private value the Core keeps across restarts, such as a provider backoff. A
+    /// A small private value kept across restarts, such as a provider backoff. A
     /// missing file reads as None; reads are bounded and never follow a symlink.
     pub(crate) fn read_state(&self, name: &str) -> Result<Option<String>> {
         use std::io::Read;
@@ -209,6 +211,21 @@ impl Profile {
         file.write_all(value.as_bytes())?;
         file.sync_all()?;
         Ok(())
+    }
+    /// The language a person chose for the desktop, as it was saved. None follows the system.
+    pub fn desktop_language(&self) -> Result<Option<String>> {
+        self.read_state(DESKTOP_LANGUAGE)
+    }
+    /// Saves the chosen language, or with None forgets it, so the desktop follows the system.
+    pub fn set_desktop_language(&self, language: Option<&str>) -> Result<()> {
+        if let Some(language) = language {
+            return self.write_state(DESKTOP_LANGUAGE, language);
+        }
+        self.check_file(DESKTOP_LANGUAGE)?;
+        match fs::remove_file(self.directory.join(DESKTOP_LANGUAGE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
     /// Consumes a pending activation marker. Returns whether one was present.
     pub fn take_desktop_activation(&self) -> Result<bool> {
@@ -386,6 +403,19 @@ mod tests {
         );
         profile_at(&xdg);
         assert_eq!(resolve_default(home.path(), &[xdg.clone(), local]), xdg);
+    }
+
+    #[test]
+    fn a_chosen_language_is_kept_until_it_is_forgotten() {
+        let folder = tempfile::tempdir().unwrap();
+        let profile = Profile::new(folder.path().join("profile")).unwrap();
+        assert_eq!(profile.desktop_language().unwrap(), None);
+        profile.set_desktop_language(None).unwrap();
+        profile.set_desktop_language(Some("ar")).unwrap();
+        profile.set_desktop_language(Some("fr")).unwrap();
+        assert_eq!(profile.desktop_language().unwrap().as_deref(), Some("fr"));
+        profile.set_desktop_language(None).unwrap();
+        assert_eq!(profile.desktop_language().unwrap(), None);
     }
 
     #[cfg(unix)]

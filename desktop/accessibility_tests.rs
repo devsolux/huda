@@ -43,21 +43,26 @@ fn walked(update: &TreeUpdate) -> Vec<Spoken> {
     order
 }
 
-struct App {
-    context: egui::Context,
-    desktop: Desktop,
+pub(super) struct App {
+    pub context: egui::Context,
+    pub desktop: Desktop,
     _folder: tempfile::TempDir,
 }
 
+/// The language these tests run in, whatever this computer prefers.
+fn english() -> Vec<String> {
+    vec!["en-US".to_owned()]
+}
+
 impl App {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let context = egui::Context::default();
         theme::apply(&context);
         context.enable_accesskit();
         let profile = Profile::new(folder.path().join("profile")).unwrap();
         let lease = profile.desktop_lease().unwrap();
-        let desktop = Desktop::new(profile, false, context.clone(), lease);
+        let desktop = Desktop::new(profile, false, context.clone(), lease, english);
         Self {
             context,
             desktop,
@@ -65,17 +70,20 @@ impl App {
         }
     }
 
+    /// One frame, and what a screen reader is told after it.
+    pub fn frame(&mut self, input: egui::RawInput) -> TreeUpdate {
+        let mut output = self.context.run_ui(input, |ui| self.desktop.body(ui));
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update;
+        update.expect("accessibility is enabled")
+    }
+
     /// Enough frames for a row to measure itself and focus to arrive.
     fn tree(&mut self) -> (Vec<Spoken>, NodeId) {
-        let mut last = None;
-        for _ in 0..6 {
-            let mut output = self.context.run_ui(egui::RawInput::default(), |ui| {
-                self.desktop.body(ui);
-            });
-            output.textures_delta.clear();
-            last = output.platform_output.accesskit_update.or(last);
+        for _ in 0..5 {
+            self.frame(egui::RawInput::default());
         }
-        let update = last.expect("accessibility is enabled");
+        let update = self.frame(egui::RawInput::default());
         (walked(&update), update.focus)
     }
 
@@ -100,7 +108,7 @@ fn client(id: ClientId, name: &'static str, state: ClientState) -> ClientStatus 
     }
 }
 
-fn clients() -> Vec<ClientStatus> {
+pub(super) fn clients() -> Vec<ClientStatus> {
     vec![
         client(ClientId::Cursor, "Cursor", ClientState::Available),
         client(ClientId::Kiro, "Kiro", ClientState::Available),
@@ -110,7 +118,7 @@ fn clients() -> Vec<ClientStatus> {
     ]
 }
 
-fn operable(role: Role) -> bool {
+pub(super) fn operable(role: Role) -> bool {
     matches!(
         role,
         Role::Button
@@ -196,7 +204,7 @@ fn each_area_has_one_top_heading_and_it_is_the_title() {
             .filter(|node| node.role == Role::Heading && node.level == Some(1))
             .map(|node| node.name.as_str())
             .collect();
-        assert_eq!(top, [tab.title()], "{tab:?}");
+        assert_eq!(top, tab.title().english, "{tab:?}");
     }
 }
 
@@ -231,15 +239,11 @@ fn a_compact_sidebar_keeps_its_names() {
         )),
         ..Default::default()
     };
-    let mut last = None;
-    for _ in 0..3 {
-        let mut output = app.context.run_ui(raw.clone(), |ui| app.desktop.body(ui));
-        output.textures_delta.clear();
-        last = output.platform_output.accesskit_update.or(last);
-    }
-    let tree = walked(&last.unwrap());
+    app.frame(raw.clone());
+    app.frame(raw.clone());
+    let tree = walked(&app.frame(raw));
     for tab in Tab::ORDER {
-        position(&tree, tab.title());
+        position(&tree, tab.title().english[0]);
     }
 }
 
@@ -280,7 +284,9 @@ fn a_problem_interrupts_and_a_result_waits_its_turn() {
     let alert = tree.iter().find(|node| node.role == Role::Alert).unwrap();
     assert_eq!(alert.name, "AUTH_REQUIRED: Unlock it");
     assert_eq!(alert.live, Some(Live::Assertive));
-    app.desktop.results.message("Done");
+    app.desktop
+        .results
+        .message(Text::Verbatim("Done".to_owned()));
     let tree = app.area(Tab::Diagnostics);
     let status = tree.iter().find(|node| node.role == Role::Status).unwrap();
     assert_eq!(status.live, Some(Live::Polite));

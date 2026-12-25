@@ -2,6 +2,8 @@
 //! each of its parties by a line named for the role, because a relation can join any number of
 //! parties and a line can only join two. A literal belongs to the one relation that holds it, so
 //! two relations that both say "2026" do not look connected through it.
+use crate::bidi;
+use crate::i18n::{Locale, messages as m};
 use crate::results::{self, RelationRow};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -67,43 +69,49 @@ fn short(text: &str) -> String {
 
 /// What a relation node says: the words that change how it may be read come first, as in the
 /// list, and a status other than active is a word too, never only a color.
-fn relation_label(row: &RelationRow) -> String {
+fn relation_label(t: &Locale, row: &RelationRow) -> String {
     let mut words = Vec::new();
     if row.negated {
-        words.push("Not".to_owned());
+        words.push(t.get(&m::RELATION_NOT));
     }
-    words.extend(row.modality.clone());
-    words.push(row.title.clone());
+    words.extend(row.modality.iter().map(|word| t.known(word)));
+    words.push(row.title(t));
     if row.status != "Active" {
-        words.push(row.status.clone());
+        words.push(t.known(&row.status));
     }
     if row.stale {
-        words.push("Stale".to_owned());
+        words.push(t.get(&m::RELATION_STALE));
     }
     words.join(" · ")
 }
 
-fn relation_spoken(row: &RelationRow) -> String {
+fn relation_spoken(t: &Locale, row: &RelationRow) -> String {
     let parties: Vec<String> = row
         .parties
         .iter()
-        .map(|party| format!("{} as {}", party.name, party.role.to_lowercase()))
+        .map(|party| {
+            let role = t.inline(row.role(t, party));
+            t.with(&m::PARTY_SPOKEN, &[("name", &party.name), ("role", &role)])
+        })
         .collect();
-    let mut spoken = format!(
-        "{}: {}. {}",
-        results::spoken_title(row),
-        parties.join(", "),
-        row.status
-    );
+    let mut status = vec![t.known(&row.status)];
     if row.stale {
-        spoken.push_str(", stale");
+        status.push(t.get(&m::RELATION_STALE_SPOKEN));
     }
-    spoken
+    bidi::plain(&t.with(
+        &m::RELATION_SPOKEN,
+        &[
+            ("relation", &results::spoken_title(t, row)),
+            ("parties", &t.list(&parties)),
+            ("status", &t.list(&status)),
+        ],
+    ))
 }
 
 impl Model {
-    /// The graph of an answer that has relations; an answer of another shape has none.
-    pub fn of(value: &Value) -> Option<Self> {
+    /// The graph of an answer that has relations, named in the language on screen; an answer of
+    /// another shape has none.
+    pub fn of(value: &Value, t: &Locale) -> Option<Self> {
         let rows = results::relation_rows(value)?;
         let empty = Vec::new();
         let entities = value["entities"].as_array().unwrap_or(&empty);
@@ -126,14 +134,14 @@ impl Model {
             } else {
                 row.id.clone()
             };
-            let label = relation_label(&row);
+            let label = relation_label(t, &row);
             let relation = model.add(Node {
                 key: key.clone(),
                 kind: Kind::Relation,
                 label: short(&label),
                 full: label,
                 caption: None,
-                spoken: relation_spoken(&row),
+                spoken: relation_spoken(t, &row),
                 row: Some(at),
             });
             for (index, party) in row.parties.iter().enumerate() {
@@ -145,14 +153,16 @@ impl Model {
                         label: short(&party.name),
                         full: party.name.clone(),
                         caption: None,
-                        spoken: format!("Value {}", party.name),
+                        spoken: bidi::plain(
+                            &t.with(&m::GRAPH_VALUE_SPOKEN, &[("name", &party.name)]),
+                        ),
                         row: Some(at),
                     }),
                 };
                 model.links.push(Link {
                     relation,
                     party: node,
-                    role: party.role.clone(),
+                    role: row.role(t, party).to_owned(),
                 });
             }
             model.rows.push(row);
@@ -171,7 +181,7 @@ impl Model {
                 model.hidden_entities += 1;
             }
         }
-        model.name_entities();
+        model.name_entities(t);
         Some(model)
     }
 
@@ -204,21 +214,17 @@ impl Model {
     }
 
     /// An entity is read with what it is and how much of it this graph shows.
-    fn name_entities(&mut self) {
+    fn name_entities(&mut self, t: &Locale) {
         let mut counts = vec![0; self.nodes.len()];
         for link in &self.links {
             counts[link.party] += 1;
         }
         for (node, count) in self.nodes.iter_mut().zip(counts) {
             if node.kind == Kind::Entity {
-                let mut spoken = node.spoken.clone();
-                if let Some(caption) = &node.caption {
-                    spoken = format!("{spoken}, {caption}");
-                }
-                node.spoken = format!(
-                    "{spoken}, {} in this graph",
-                    results::plural(count, "relation")
-                );
+                let mut spoken = vec![node.spoken.clone()];
+                spoken.extend(node.caption.clone());
+                spoken.push(t.count(&m::GRAPH_DEGREE, count, &[]));
+                node.spoken = t.list(&spoken);
             }
         }
     }
@@ -271,6 +277,9 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
+    fn of(value: &Value) -> Option<Model> {
+        Model::of(value, &Locale::default())
+    }
     fn party(entity: &str) -> Value {
         json!({"kind": "entity", "entity_id": entity})
     }
@@ -311,7 +320,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_entity_appears_once_and_every_relation_is_a_node_of_its_own() {
-        let model = Model::of(&answer()).unwrap();
+        let model = of(&answer()).unwrap();
         assert_eq!((model.entities(), model.relations()), (4, 3));
         let contract = model.find("relation:2").unwrap();
         let parties: Vec<_> = model
@@ -338,7 +347,7 @@ pub(crate) mod tests {
         let mut value = answer();
         let since = json!([{"kind": "literal", "literal": {"type": "string", "value": "2026"}}]);
         value["relations"][0]["relation"]["roles"]["since"] = since;
-        let model = Model::of(&value).unwrap();
+        let model = of(&value).unwrap();
         let literals: Vec<_> = model
             .nodes
             .iter()
@@ -350,7 +359,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_negation_is_said_before_the_relation_and_shown_in_its_label() {
-        let model = Model::of(&answer()).unwrap();
+        let model = of(&answer()).unwrap();
         let negated = &model.nodes[model.find("relation:3").unwrap()];
         assert_eq!(negated.label, "Not · Depends on");
         assert!(
@@ -367,7 +376,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_selection_brings_forward_what_it_is_about() {
-        let model = Model::of(&answer()).unwrap();
+        let model = of(&answer()).unwrap();
         let at = |key| model.find(key).unwrap();
         let negation = model.context(at("relation:3"));
         assert_eq!(
@@ -392,7 +401,7 @@ pub(crate) mod tests {
                 "positive",
             )
         });
-        let model = Model::of(&json!({"entities": [], "relations": relations})).unwrap();
+        let model = of(&json!({"entities": [], "relations": relations})).unwrap();
         assert!(model.nodes.len() <= MAX_NODES);
         assert_eq!(model.relations() + model.hidden_relations, 200);
         assert!(model.hidden_relations > 0);
@@ -400,6 +409,6 @@ pub(crate) mod tests {
 
     #[test]
     fn an_answer_without_relations_has_no_graph() {
-        assert!(Model::of(&json!({"status": "ok"})).is_none());
+        assert!(of(&json!({"status": "ok"})).is_none());
     }
 }

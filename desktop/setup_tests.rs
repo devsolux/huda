@@ -16,7 +16,9 @@ impl App {
         theme::apply(&context);
         let profile = Profile::new(folder.path().join("profile")).unwrap();
         let lease = profile.desktop_lease().unwrap();
-        let desktop = Desktop::new(profile, false, context.clone(), lease);
+        let desktop = Desktop::new(profile, false, context.clone(), lease, || {
+            vec!["en-US".to_owned()]
+        });
         Self {
             context,
             desktop,
