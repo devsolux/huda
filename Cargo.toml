@@ -2,7 +2,7 @@
 name = "huda"
 version = "1.4.0"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 license = "MIT"
 description = "A local, relation-first knowledge space: typed relations with immutable history, offline by default."
 default-run = "huda"

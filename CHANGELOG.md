@@ -60,6 +60,8 @@
   the C# grammar 0.25.0 and the compatible updates under them, among them rustls 0.23.49 and
   aws-lc-rs 1.20.0. The release workflow installs cosign v3.1.7. See
   `docs/dependency-versions.md`, 2026-12-22 update.
+- Huda is built with Rust 1.101.0. Building it from source needs Rust 1.101 or newer. See
+  `docs/dependency-versions.md`, 2026-12-25 Rust 1.101.0.
 - The optional code adapter publishes a C# union as a struct with its members, and reads C# whose
   `#if` branches share one body, which it refused before.
 - `list_proposals` shows a refresh of a reviewed assertion only while a review can decide it, to

@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/devsolux/huda/actions/workflows/release.yml"><img src="https://github.com/devsolux/huda/actions/workflows/release.yml/badge.svg" alt="Release workflow"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
-  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-orange.svg" alt="Rust 1.100.1"></a>
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.101.0-orange.svg" alt="Rust 1.101.0"></a>
   <a href="https://github.com/devsolux/huda/releases"><img src="https://img.shields.io/github/v/release/devsolux/huda" alt="Latest release"></a>
 </p>
 
@@ -308,7 +308,7 @@ layer or destructive recovery path. See [architecture](docs/architecture.md) for
 
 **Requirements:**
 
-- Rust 1.100.1 with `rustfmt` and `clippy`; the version is pinned in
+- Rust 1.101.0 with `rustfmt` and `clippy`; the version is pinned in
   [`rust-toolchain.toml`](rust-toolchain.toml)
 - Python 3.13 or later; [`.python-version`](.python-version) names the one the release uses
 - A native C/C++ toolchain for your platform
@@ -322,7 +322,7 @@ global tools, runs `sudo`, registers startup, deletes profiles or downloads mode
 always runs the pinned toolchain, even when another Rust comes first on `PATH`.
 
 ```bash
-rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+rustup toolchain install 1.101.0 --profile minimal --component rustfmt --component clippy
 ./dev.sh doctor     # check the host and toolchain
 ./dev.sh setup      # validate optional .env, fetch locked crates and install the pre-commit hook
 ./dev.sh check      # workflows, formatting, strict Clippy, source and SQLite checks

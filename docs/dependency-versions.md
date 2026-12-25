@@ -27,7 +27,7 @@ after the [2026-12-11 update](#2026-12-11-update) and the
 
 | Component | Selected version | Primary reference |
 |---|---|---|
-| Rust | 1.100.1, edition 2024 | https://doc.rust-lang.org/std/ |
+| Rust | 1.101.0, edition 2024 | https://doc.rust-lang.org/std/ |
 | auto-launch | 0.6.1 | https://docs.rs/auto-launch/latest/auto_launch/ |
 | tray-icon | 0.28.0 | https://docs.rs/tray-icon/latest/tray_icon/ |
 | eframe/egui | 0.38.1, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.1/eframe/trait.App.html |
@@ -47,7 +47,7 @@ after the [2026-12-11 update](#2026-12-11-update) and the
 | Python of the checks and the release | 3.15.3 | https://www.python.org/ |
 | Windows installer compiler | Inno Setup 7.1.1 | https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1 |
 | AppImage runtime | type2-runtime 20251108 | https://github.com/AppImage/type2-runtime/releases/tag/20251108 |
-| Linux build container | Ubuntu 24.04 with rustup 1.29.3 | `packaging/linux/Dockerfile` |
+| Linux build container | Ubuntu 24.04 with rustup 1.29.4 | `packaging/linux/Dockerfile` |
 
 The developer scripts need Python 3.13 or later; `.python-version` names 3.15.3, the current
 stable release, which the release workflow installs (see
@@ -794,3 +794,30 @@ promises an Arabic font. `NOTICE.md` names its SHA-256, and the AppImage ships i
   macOS. `make ci`, `make security` and `make audit` did not run.
 - For `x86_64-pc-windows-msvc` the desktop and its tests passed strict Clippy with stand-ins for the C
   compiler. Nothing was linked or run there, and Intel macOS and Linux x86_64 were not checked.
+
+## 2026-12-25 Rust 1.101.0
+
+`rust-toolchain.toml` moves from 1.100.1 to 1.101.0, released on 2026-12-24, and `rust-version` from
+1.100 to 1.101. The Linux build container installs it with rustup 1.29.4 (was 1.29.3), pinned by the
+SHA-256 that rustup publishes for each architecture.
+
+Release-note findings, none of which changed a line here:
+- The new lint `let_underscore_drop_guard` and the new future-compatibility warnings find nothing.
+- Cargo no longer passes `OUT_DIR` to a program started with `cargo run`. Huda never read it there.
+- Cargo fetches Git dependencies with the `git` program. Huda has none.
+- The newly stable functions, such as `Vec::try_remove` and `slice::split_once`, replace no code of
+  Huda's.
+
+**Other tools.** Python 3.15.3, the container images, the actions, cosign and the AppImage runtime are
+still the latest releases. So is Inno Setup 7.1.1: 7.2.0 exists only as a preview. The section of
+2026-12-24 above calls it a newer version, because `scripts/outdated.py` took the tag `is-7_2_0_0` for a
+release. The script now skips previews.
+
+**Verification** on native `aarch64-apple-darwin` and in the rebuilt `linux/arm64` container, with the
+lock unchanged:
+- rustfmt reformats nothing. Strict Clippy with all features and the all-feature tests passed on both:
+  536 library and 99 desktop tests, and 16 integration tests on macOS and 6 on Linux.
+- On macOS three tests with a limit in seconds first failed while other programs kept every core busy.
+  They need less than one second of processor time, and passed with the same limits once the load fell.
+- `make ci`, `make security` and `make audit` did not run. Windows, Intel macOS and Linux x86_64 were
+  not built.

@@ -1,6 +1,6 @@
 ---
 name: dependency-and-runtime-standards
-description: Huda's permanent rules for toolchains, runtimes, dependency versions and upgrades. Covers the Rust 1.100.1 pin, edition 2024, Cargo.toml version strings and exact pins, cargo lints, Rust 1.100 idioms, the Python 3.13+ scripts and Node.js if a package.json ever appears. Use it before you edit Cargo.toml, Cargo.lock, rust-toolchain.toml, .python-version, scripts/*.py or a workflow toolchain, and before you add, upgrade or remove a dependency.
+description: Huda's permanent rules for toolchains, runtimes, dependency versions and upgrades. Covers the Rust 1.101.0 pin, edition 2024, Cargo.toml version strings and exact pins, cargo lints, Rust 1.101 idioms, the Python 3.13+ scripts and Node.js if a package.json ever appears. Use it before you edit Cargo.toml, Cargo.lock, rust-toolchain.toml, .python-version, scripts/*.py or a workflow toolchain, and before you add, upgrade or remove a dependency.
 ---
 
 # Dependency and runtime standards
@@ -12,7 +12,7 @@ a passing check you didn't observe.
 ## Runtime baselines
 
 - **Rust.** [`rust-toolchain.toml`](../../../rust-toolchain.toml) pins the exact toolchain
-  (`1.100.1`). `Cargo.toml` sets `edition = "2024"` and `rust-version = "1.100"`, the major and
+  (`1.101.0`). `Cargo.toml` sets `edition = "2024"` and `rust-version = "1.101"`, the major and
   minor of that pin. The release workflow and `scripts/linux.sh` read the pin from that file, so
   neither names a Rust version itself.
   - When you change the pin, update these together: `rust-toolchain.toml`, `rust-version`, the
@@ -20,7 +20,7 @@ a passing check you didn't observe.
     the versions in this skill.
   - `make ci` refuses a `rustc` that isn't the pinned one.
   - A Homebrew `cargo` earlier on `PATH` ignores rustup. Put
-    `$(dirname "$(rustup which --toolchain 1.100.1 cargo)")` first on `PATH`, or use `./dev.sh`.
+    `$(dirname "$(rustup which --toolchain 1.101.0 cargo)")` first on `PATH`, or use `./dev.sh`.
 - **Python.** The scripts under `scripts/` and `examples/` use only the standard library and
   need Python 3.13 or later. [`.python-version`](../../../.python-version) names the one the
   release uses; `make` and `./dev.sh` prefer it when installed.
@@ -65,7 +65,7 @@ Use the rules below for `[dependencies]`, `[dev-dependencies]`, `[build-dependen
 - **`[lints.clippy]`** warns on `all`. `make lint` runs Clippy with `-D warnings` on all targets
   and all features.
 
-## Rust 1.100 and edition 2024 idioms
+## Rust 1.101 and edition 2024 idioms
 
 - **Never type.** Write `!` for a type that has no values. Don't use `std::convert::Infallible`.
 - **Let chains.** Write `if let … && …` instead of nested `if let` blocks.

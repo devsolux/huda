@@ -20,11 +20,11 @@ ENV PATH=/home/builder/.cargo/bin:/usr/local/bin:/usr/bin:/bin CARGO_TARGET_DIR=
     PYTHONDONTWRITEBYTECODE=1
 RUN set -eu; \
     case "$(uname -m)" in \
-      aarch64) sum=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282;; \
-      x86_64) sum=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55;; \
+      aarch64) sum=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125;; \
+      x86_64) sum=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13;; \
     esac; \
     cd /tmp; \
-    curl -fsSLO "https://static.rust-lang.org/rustup/archive/1.29.3/$(uname -m)-unknown-linux-gnu/rustup-init"; \
+    curl -fsSLO "https://static.rust-lang.org/rustup/archive/1.29.4/$(uname -m)-unknown-linux-gnu/rustup-init"; \
     echo "$sum  rustup-init" | sha256sum --check --strict; \
     chmod +x rustup-init; \
     ./rustup-init -y --no-modify-path --profile minimal --component rustfmt --component clippy \
