@@ -27,8 +27,9 @@ def newest(repository: str) -> str:
                             check=False, timeout=60)
     if result.returncode != 0:
         raise SystemExit(f"error: the versions of {repository} could not be read: {result.stderr.strip()}")
+    # A preview is no newer version. Inno Setup marks one by a fourth number, the others by a word.
     versions = [tag["name"] for tag in json.loads(result.stdout)
-                if re.fullmatch(r"(v|is-)?\d+([._]\d+)*", tag["name"])]
+                if re.fullmatch(r"(v|is-)?\d+([._]\d+){0,2}", tag["name"])]
     return max(versions, key=lambda name: tuple(map(int, re.findall(r"\d+", name))))
 
 
