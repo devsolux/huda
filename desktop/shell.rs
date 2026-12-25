@@ -1,4 +1,5 @@
 //! Native tray lifetime and window actions, owned only by the desktop/main thread.
+use crate::Tab;
 use crate::i18n::{Locale, messages as m};
 use eframe::egui;
 use huda::error::{Error, Result};
@@ -9,8 +10,10 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 pub enum Action {
     Show,
-    Ask,
-    Settings,
+    /// Shows the window with this area.
+    Open(Tab),
+    /// Collapses or expands the sidebar.
+    Sidebar,
     Startup,
     Quit,
     QuitWithCore,
@@ -30,7 +33,7 @@ impl Tray {
     pub fn create(context: &egui::Context, locale: &Locale) -> Result<Self> {
         let menu = Menu::new();
         let show = MenuItem::with_id("show", locale.get(&m::MENU_SHOW), true, None);
-        let ask = MenuItem::with_id("ask", locale.get(&m::ASK_TITLE), true, None);
+        let ask = MenuItem::with_id(Tab::Ask.menu_id(), locale.get(&m::ASK_TITLE), true, None);
         let startup =
             CheckMenuItem::with_id("startup", locale.get(&m::MENU_LOGIN), false, false, None);
         let quit = MenuItem::with_id("quit", locale.get(&m::QUIT), true, None);
@@ -83,12 +86,14 @@ impl Tray {
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let action = match event.id.0.as_str() {
                 "show" => Action::Show,
-                "ask" => Action::Ask,
-                "settings" => Action::Settings,
+                "sidebar" => Action::Sidebar,
                 "startup" => Action::Startup,
                 "quit" => Action::Quit,
                 "quit-with-core" => Action::QuitWithCore,
-                _ => return,
+                id => match Tab::ORDER.into_iter().find(|tab| tab.menu_id() == id) {
+                    Some(tab) => Action::Open(tab),
+                    None => return,
+                },
             };
             let _ = sender.try_send(action);
             wake.request_repaint();
@@ -127,16 +132,27 @@ impl Drop for Tray {
 }
 
 /// The macOS menu bar. Without one of its own, an app's menu is named after its executable file,
-/// which would read "Quit huda-desktop". The About panel says what Huda is. Other systems have no
-/// application menu bar, so there is nothing to build there.
+/// which would read "Quit huda-desktop". The About panel says what Huda is, View goes to every
+/// area, and Window has the system's own commands. Other systems have no application menu bar, so
+/// there is nothing to build there.
 pub struct AppMenu {
     #[cfg(target_os = "macos")]
     _menu: Menu,
+    #[cfg(target_os = "macos")]
+    sidebar: MenuItem,
+}
+/// What the sidebar's command does next.
+fn sidebar_title(locale: &Locale, collapsed: bool) -> &str {
+    locale.get(if collapsed {
+        &m::NAV_EXPAND
+    } else {
+        &m::NAV_COLLAPSE
+    })
 }
 impl AppMenu {
     /// Call only from App::logic, once the native event loop is running, and again to replace the
     /// menu with one in another language.
-    pub fn create(locale: &Locale) -> Result<Option<Self>> {
+    pub fn create(locale: &Locale, collapsed: bool) -> Result<Option<Self>> {
         #[cfg(target_os = "macos")]
         {
             use tray_icon::menu::{AboutMetadata, Submenu, accelerator::Accelerator};
@@ -150,7 +166,7 @@ impl AppMenu {
                 ..Default::default()
             };
             let settings = MenuItem::with_id(
-                "settings",
+                Tab::Settings.menu_id(),
                 locale.get(&m::MENU_SETTINGS),
                 true,
                 "CmdOrCtrl+Comma".parse::<Accelerator>().ok(),
@@ -173,15 +189,58 @@ impl AppMenu {
                 ],
             )
             .map_err(failed)?;
-            let menu = Menu::with_items(&[&application]).map_err(failed)?;
+            let view = Submenu::new(locale.get(&m::MENU_VIEW), true);
+            for (index, tab) in Tab::ORDER.into_iter().enumerate() {
+                let key = format!("CmdOrCtrl+Digit{}", index + 1).parse::<Accelerator>();
+                let item =
+                    MenuItem::with_id(tab.menu_id(), locale.get(tab.title()), true, key.ok());
+                view.append(&item).map_err(failed)?;
+            }
+            let sidebar = MenuItem::with_id(
+                "sidebar",
+                sidebar_title(locale, collapsed),
+                true,
+                "Ctrl+Cmd+KeyS".parse::<Accelerator>().ok(),
+            );
+            view.append_items(&[
+                &PredefinedMenuItem::separator(),
+                &sidebar,
+                &PredefinedMenuItem::separator(),
+                &PredefinedMenuItem::fullscreen(Some(locale.get(&m::MENU_FULL_SCREEN))),
+            ])
+            .map_err(failed)?;
+            let window = Submenu::with_items(
+                locale.get(&m::MENU_WINDOW),
+                true,
+                &[
+                    &PredefinedMenuItem::minimize(Some(locale.get(&m::MENU_MINIMIZE))),
+                    &PredefinedMenuItem::maximize(Some(locale.get(&m::MENU_ZOOM))),
+                    &PredefinedMenuItem::separator(),
+                    &PredefinedMenuItem::close_window(Some(locale.get(&m::MENU_CLOSE))),
+                ],
+            )
+            .map_err(failed)?;
+            let menu = Menu::with_items(&[&application, &view, &window]).map_err(failed)?;
             menu.init_for_nsapp();
-            Ok(Some(Self { _menu: menu }))
+            window.set_as_windows_menu_for_nsapp();
+            Ok(Some(Self {
+                _menu: menu,
+                sidebar,
+            }))
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = locale;
+            let _ = (locale, collapsed);
             Ok(None)
         }
+    }
+    /// Names the sidebar's command after what it does next.
+    pub fn sidebar(&self, locale: &Locale, collapsed: bool) {
+        let title = sidebar_title(locale, collapsed);
+        #[cfg(target_os = "macos")]
+        self.sidebar.set_text(title);
+        #[cfg(not(target_os = "macos"))]
+        let _ = title;
     }
 }
 

@@ -23,6 +23,18 @@
 
 ### Changed
 
+- **The desktop has a new look and layout**, after Apple's Human Interface Guidelines.
+  - Each area has a header that stays in place, with its title at the leading edge and its actions at
+    the trailing one. The content scrolls as one page, also in Settings, and follows the keyboard.
+  - List, Graph and JSON are one segmented control. Buttons are capsules that show a press, and a slow
+    press now counts: before, holding a button for more than 0.8 seconds did nothing.
+  - The sidebar has blue icons and collapses with its button or Control-Command-S.
+  - Ask Huda is one field with its options and its button in it, and Command-Return asks.
+  - Editor, Sources and Integrations no longer share one input. Sources and Integrations offer only
+    their own operations, and each says whether an operation only reads or can change something.
+  - An empty area says what will appear in it, and a new profile starts with its setup in the middle of
+    Relation Space.
+  - The macOS menu bar has the menus View, with the eight areas, and Window.
 - **Linux: an AppImage replaces the `.deb`.** It runs on every system with glibc 2.39 or newer and
   needs no installation. Without an argument it opens the desktop, and with one it is the `huda`
   command, for example `Huda.AppImage mcp stdio`. Remove the old package with

@@ -253,29 +253,28 @@ fn more_menu(ui: &mut egui::Ui, row: &ClientStatus, request: &mut Option<Request
         return;
     }
     let t = i18n::of(ui.ctx());
-    let button = ui.button("…");
+    let name = t.with(&m::CLIENT_MORE_NAME, &[("client", t.known(row.name))]);
+    let button = widgets::icon_button(ui, widgets::Icon::More, &name);
     widgets::menu(&button).show(|ui| {
         if let Some(snippet) = &row.snippet
-            && widgets::button(ui, t.get(&m::CLIENT_COPY_ENTRY)).clicked()
+            && widgets::entry(ui, false, t.get(&m::CLIENT_COPY_ENTRY)).clicked()
         {
             *request = Some(Request::Copy(snippet.clone()));
             ui.close();
         }
         if let Some(link) = row.link
-            && widgets::button(ui, t.get(&m::CLIENT_COPY_LINK)).clicked()
+            && widgets::entry(ui, false, t.get(&m::CLIENT_COPY_LINK)).clicked()
         {
             *request = Some(Request::Copy(link.to_owned()));
             ui.close();
         }
         if row.state == ClientState::NeedsRepair
-            && widgets::button(ui, t.get(&m::CLIENT_DISCONNECT_ASK)).clicked()
+            && widgets::entry(ui, false, t.get(&m::CLIENT_DISCONNECT_ASK)).clicked()
         {
             *request = Some(Request::Propose(Proposal::new(Change::Disconnect, row)));
             ui.close();
         }
     });
-    let name = [("client", t.known(row.name))];
-    widgets::labelled(&button, &t.with(&m::CLIENT_MORE_NAME, &name));
     widgets::hint(button, t.get(&m::CLIENT_MORE));
 }
 
@@ -397,12 +396,9 @@ impl Panel {
                     _ => None,
                 };
                 if let Some(change) = change {
-                    let text = t.get(change.ask());
-                    let button = if change == Change::Disconnect {
-                        widgets::button(ui, text)
-                    } else {
-                        widgets::primary_button(ui, text)
-                    };
+                    // Many rows offer the same, so none is the primary action. That is in the
+                    // sheet that this opens.
+                    let button = widgets::button(ui, t.get(change.ask()));
                     // Read aloud, ten buttons called Connect say nothing.
                     widgets::labelled(&button, &change.of(&t, row.name));
                     if button.clicked() {
@@ -470,33 +466,26 @@ impl Panel {
         }
     }
 
+    /// What the list is searched with and read again with, in the header of the area.
+    pub fn actions(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::of(ui.ctx());
+        if self.worker.is_some() {
+            ui.add(egui::Spinner::new().size(16.0));
+        }
+        let id = ui.make_persistent_id("search");
+        let name = t.get(&m::CLIENTS_SEARCH);
+        widgets::search(ui, id, name, 190.0, &mut self.search);
+        let idle = self.worker.is_none();
+        if widgets::button_enabled(ui, idle, t.get(&m::CLIENTS_REFRESH)).clicked() {
+            self.refresh();
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let t = i18n::of(ui.ctx());
-        widgets::row_caution(ui, Tone::Attention, t.known(clients::PROTOCOL_NOTE));
-        widgets::row_detail(ui, t.get(&m::CLIENTS_ENTRY_HINT));
         if !self.profile.database().exists() {
-            widgets::row_detail(ui, t.get(&m::CLIENTS_SETUP_FIRST));
+            widgets::notice(ui, Tone::Attention, t.get(&m::CLIENTS_SETUP_FIRST));
         }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let name = t.get(&m::CLIENTS_SEARCH);
-            let hint = bidi::hint(ui, name);
-            let id = ui.make_persistent_id("search");
-            let search = bidi::field(ui, id, &mut self.search, bidi::Kind::Line, |field| {
-                field
-                    .hint_text(hint)
-                    .desired_width(240.0)
-                    .margin(egui::vec2(8.0, 6.0))
-            });
-            widgets::labelled(&search, name);
-            let idle = self.worker.is_none();
-            if widgets::button_enabled(ui, idle, t.get(&m::CLIENTS_REFRESH)).clicked() {
-                self.refresh();
-            }
-            if self.worker.is_some() {
-                ui.spinner();
-            }
-        });
         if let Some(message) = &self.message {
             let tone = if self.failed {
                 Tone::Problem
@@ -505,35 +494,35 @@ impl Panel {
             };
             widgets::notice(ui, tone, &t.say(message));
         }
-        ui.add_space(4.0);
         self.proposal_ui(&ui.ctx().clone());
         let now = now_ms();
         let mut request = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .id_salt("clients")
-            .show(ui, |ui| {
-                widgets::beside_scrollbar(ui, |ui| {
-                    for (index, title) in GROUPS.into_iter().enumerate() {
-                        let rows: Vec<_> = self
-                            .rows
-                            .iter()
-                            .filter(|row| group(row.state) == index && self.matches(&t, row))
-                            .collect();
-                        if rows.is_empty() {
-                            continue;
-                        }
-                        ui.add_enabled_ui(self.worker.is_none(), |ui| {
-                            widgets::section(ui, Some(t.get(title)), |section| {
-                                for row in rows {
-                                    let asked = section.row(|ui| Self::row_ui(ui, row, now));
-                                    request = asked.or(request.take());
-                                }
-                            });
-                        });
+        let mut found = false;
+        for (index, title) in GROUPS.into_iter().enumerate() {
+            let rows: Vec<_> = self
+                .rows
+                .iter()
+                .filter(|row| group(row.state) == index && self.matches(&t, row))
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            found = true;
+            ui.add_enabled_ui(self.worker.is_none(), |ui| {
+                widgets::section(ui, Some(t.get(title)), |section| {
+                    for row in rows {
+                        let asked = section.row(|ui| Self::row_ui(ui, row, now));
+                        request = asked.or(request.take());
                     }
                 });
             });
+        }
+        if found {
+            widgets::footnote(ui, t.known(clients::PROTOCOL_NOTE));
+            widgets::footnote(ui, t.get(&m::CLIENTS_ENTRY_HINT));
+        } else if !self.rows.is_empty() {
+            widgets::notice(ui, Tone::Quiet, t.get(&m::CLIENTS_NONE));
+        }
         match request {
             Some(Request::Propose(proposal)) => self.propose(proposal),
             Some(Request::Copy(text)) => {

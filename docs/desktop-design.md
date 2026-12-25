@@ -1,7 +1,7 @@
 # Desktop design
 
 The desktop's design contract. Guideline references are to Apple's Human Interface Guidelines, as
-pinned in the `design-apple` skill of `devsolux/skills` at revision `ffa4af4e`, cited as
+pinned in the `apple-design-review` skill of `devsolux/skills` at revision `1ebe370`, cited as
 `page.md › Heading`. Anything without a citation is a judgment. The rules shape macOS first; the
 same layout runs on Windows and Linux without their window treatment.
 
@@ -11,10 +11,10 @@ same layout runs on Windows and Linux without their window treatment.
 |---|---|
 | **User and job** | One person keeping a private knowledge space: inspecting relations, asking, and deciding what connects to it |
 | **First read** | The current area and its object. Relation Space shows relations, not a JSON document |
-| **Primary action** | One per area: Initialize Profile until set up (Restore Access when a credential is lost or refused), then Explore Relations, Ask Huda, Run Operation, Connect |
+| **Primary action** | At most one filled button per area: Initialize Profile until set up (Restore Access when a credential is lost or refused), then Explore Relations, Ask Huda or Run Operation. A list of clients has none, because no client comes first; its sheet has one |
 | **Density** | Balanced: macOS 13 pt body and 28 pt controls (`typography.md`, `accessibility.md`) |
 | **Interaction model** | Sidebar and detail (`sidebars.md`), grouped rows, sheets for one short task (`sheets.md › Desktop`) |
-| **Narrow windows** | Below 760 pt the sidebar keeps only its icons, as `sidebars.md › Desktop` suggests |
+| **Narrow windows** | Below 760 pt the sidebar keeps only its icons, as `sidebars.md › Desktop` suggests. In a wider window a person collapses it with its button or Control-Command-S |
 | **Signature** | The amber crossbar of the icon joins the parties of a relation, and marks where you are |
 | **Forbidden defaults** | Imitation glass, gradients, card grids, emoji icons, an appearance switch |
 
@@ -24,6 +24,35 @@ that moment. It carries meaning, so a negated relation has a broken bar and ever
 its modality, publication status and staleness in words. A planned relation can never pass for a
 fact.
 
+## Layout
+
+- **Header.** The title and one line about the area stand at the leading edge, and the area's own
+  actions at the trailing edge with the primary one last. They stay in place while the content scrolls
+  under them. When a title and its actions do not fit side by side, the actions go below.
+- **Content** scrolls as one page, is never wider than 1040 pt, and follows the keyboard: a control
+  that Tab reaches outside the window is scrolled into sight.
+- **Result bar.** What the answer holds is at the leading edge; List, Graph and JSON are one segmented
+  control beside Copy JSON at the trailing edge.
+- **Nothing there yet.** An empty area shows its icon, says what will appear and, where one step leads
+  there, names it. A profile that is not set up shows that step instead, in the middle of Relation
+  Space.
+- **Running an operation.** Editor, Sources and Integrations each keep their own operation, input and
+  authorization; Sources and Integrations offer only the operations of their area. The row says whether
+  the chosen one only reads or can change something. One that can change something needs an explicit
+  authorization, which is used up by the next request from any area.
+- **Asking.** The question, its language, the expansion and the button are one field. Command-Return
+  asks, and an empty question cannot be sent.
+
+## Controls
+
+`desktop/widgets.rs` draws them. A button is a capsule and shows rest, hover, press, focus and disabled
+as five different looks. A press lasts until it is let go, so a slow press is still a press. The focus
+ring follows the shape of what it surrounds. A pop-up button ends in two
+chevrons and never grows with its longest entry; a switch widens its knob under a press.
+
+Corners are concentric: 6 pt for an entry in a menu, 8 pt for a field or a party, 12 pt for a section
+and 18 pt for a sheet.
+
 ## Tokens
 
 `desktop/theme.rs` holds one semantic palette for each appearance, and nothing draws with a literal
@@ -32,15 +61,18 @@ pair, so a change that breaks contrast fails the build:
 
 | Pair | Light | Dark | Needs |
 |---|---|---|---|
-| Body text on window | 15.46 | 15.63 | 4.5 |
-| Secondary text on its quietest surface | 6.05 | 6.94 | 4.5 |
-| Placeholder text | 4.53 | 5.25 | 4.5 |
+| Body text on window | 15.59 | 15.63 | 4.5 |
+| Secondary text on a control, its quietest surface | 6.05 | 5.49 | 4.5 |
+| Tertiary text on the sidebar and on a section | 4.70 | 5.32 | 4.5 |
+| Text on a pressed button | 10.98 | 6.80 | 4.5 |
+| Text on a chosen segment | 16.83 | 5.48 | 4.5 |
 | Primary button | 6.00 | 4.63 | 4.5 |
 | Destructive button | 5.66 | 5.66 | 4.5 |
-| Crossbar on surface | 4.24 | 8.02 | 3.0 |
+| Crossbar on surface | 3.97 | 8.13 | 3.0 |
+| Crossbar on the selected area | 3.05 | 5.89 | 3.0 |
 
-Type is the system face with the macOS styles: Title 1 22, Title 2 17, Title 3 15, Body 13 and
-Subheadline 11.
+Type is the system face with the macOS styles: Large Title 26 for an area, Title 2 17 for a sheet or
+an empty area, Headline and Body 13, and Subheadline 11.
 SF is read at launch from the system with its text optical size, because its default is the
 display cut. Windows uses Segoe UI. Linux keeps the bundled faces, because finding the system's
 font needs a dependency this app does not otherwise have. Arabic is set in SF Arabic on macOS, in
@@ -71,7 +103,8 @@ list holds them exactly, and **Show in List** goes to the selected relation ther
   everything already seen stays where it was. A dragged node stays where it is put until
   **Rearrange**.
 - **Focus and context.** Selecting a node brings its relations and their parties forward, steps
-  the rest back, and names the roles on its lines where the line is long enough to hold the name.
+  the rest back, and names the roles on its lines where a name has room and covers nothing.
+  Fit and Rearrange stand in the corner of the canvas they act on.
   The inspector beside the canvas shows the selection, or under it in a window narrower than
   760 pt.
 - **Bounds.** Up to 300 nodes are drawn; the rest is counted and stays in the list. **Fit** shows
@@ -110,10 +143,10 @@ The interface speaks English, German, Turkish, Spanish of Spain, French and Mode
 
 ## Keyboard
 
-Command with 1 to 8 selects an area in sidebar order, Command-Comma opens Settings, and Escape
+Command with 1 to 8 selects an area in sidebar order, Command-Comma opens Settings,
+Control-Command-S collapses the sidebar, Command-Return asks the question in Ask Huda, and Escape
 closes a sheet. Tab moves through every control in reading order, Space or Return activates the
-one in focus, and one ring shows where focus is, because egui draws a focused button like a
-hovered one. A sheet keeps Tab inside it and opens with focus on Cancel, so a stray keypress never
+one in focus, and one ring shows where focus is. A sheet keeps Tab inside it and opens with focus on Cancel, so a stray keypress never
 makes a change a person has not read. A list of choices opens on the current one, the arrow keys move
 through it, and the focus returns to its button after a choice.
 
@@ -147,7 +180,8 @@ Each of these departs from a guideline, and is recorded rather than hidden.
 | Gap | Guideline | Why, and what closes it |
 |---|---|---|
 | **Not yet heard with a real screen reader** | `accessibility.md` | The tree is tested, but VoiceOver, Narrator and Orca have not been run. Each needs a person listening: on macOS, Command-F5 starts VoiceOver |
-| Only an application menu | `designing-for-macos.md › Best practices`, every command in the menu bar | The menu bar has Huda's application menu: About Huda with the description, Settings… (Command-Comma), Hide and Quit. Edit, View and Window menus are not built yet: an Edit menu needs testing with real key handling, because its commands could take keys from text fields |
+| No Edit or Help menu | `designing-for-macos.md › Best practices`, every command in the menu bar | The menu bar has the application menu (About, Settings…, Hide, Quit), View (the eight areas, the sidebar and full screen) and Window (Minimize, Zoom, Close). An Edit menu needs testing with real key handling, because its commands could take keys from text fields |
+| A collapsed sidebar is not remembered | Judgment | It lasts for the session, like Keep Running After Close. Remembering it needs a place for settings of the window |
 | Settings is a sidebar area, not a Settings window | `settings.md › Desktop` | Moved off every screen first. A window needs the App menu above |
 | No vibrancy | `materials.md` | The sidebar is opaque. A real material needs AppKit, and the guidelines prefer none to an imitation |
 | The system accent color is not followed | `sidebars.md › Best practices` | eframe does not expose it. Huda's blue is used instead |
@@ -161,20 +195,22 @@ Each of these departs from a guideline, and is recorded rather than hidden.
 
 ## Verification
 
-The tab flows, both appearances, the narrow window and keyboard-only use were driven in the
-desktop source on macOS arm64, with an injected-input driver that saves the app's own framebuffer.
-The packaged binary was not driven, because macOS denied that session Accessibility and screen
-capture. Relations were drawn from sample data that round-trips through the real view types, never
-from a live Core answer, and no screen reader has been run.
+This layout was looked at in pictures, by rasterizing the app's own tessellated output without a
+window on macOS arm64: every area, light and dark, the smallest window, a collapsed sidebar, an open
+menu, a sheet, a pressed and a focused button, a running request, and Arabic, German and French. The
+pictures use sample data that goes through the real view types, never a live Core answer. The two
+pictures of the README are made the same way.
 
-The graph was drawn the same way, from sample data through the real view, in light and dark and
-with a selection, by rasterizing the app's own tessellated output without a window. Its tests
-click nodes through the tree a reader is given, so a box in the wrong place fails them. It has not
-been driven against a live Core or with a trackpad.
+The tests drive the real interface without a window. They click nodes and controls through the tree a
+reader is given, so a box in the wrong place fails them; they reach the last control of a low window
+with Tab alone, hold a press for five seconds, and collapse the sidebar. No screen reader has been run,
+and the graph has not been driven against a live Core or with a trackpad.
 
-The languages were looked at in the same way. In Arabic these were Relation Space as a list and a
-graph, Ask, Editor, Sources, MCP Clients and Settings, with a menu, a sheet, mixed text and the narrow
-window; in each other language one or two areas. `desktop/language_tests.rs` reads every area in all six,
+The languages were looked at in the same way, most of them before this layout. In Arabic these were
+Relation Space as a list and a graph, Ask, Editor, Sources, MCP Clients and Settings, with a menu, a
+sheet, mixed text and the narrow window; in each other language one or two areas. With this layout,
+Arabic was looked at again in Relation Space, Settings and the narrow Editor, and German and French in
+one area each. `desktop/language_tests.rs` reads every area in all six,
 in the default and the smallest window. The tests ran on macOS and Linux, both arm64. The code for
 Windows was only type-checked. Nobody has yet looked at Arabic in Segoe UI or at the native menus in
 another language.

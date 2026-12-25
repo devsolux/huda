@@ -80,6 +80,14 @@ impl Tab {
             Tab::Settings => &m::SETTINGS_SUBTITLE,
         }
     }
+    /// What the native menus call it.
+    const fn menu_id(self) -> &'static str {
+        self.title().id
+    }
+    /// The others ask the Core nothing, so they have neither an answer nor a need for setup.
+    const fn asks_the_core(self) -> bool {
+        !matches!(self, Tab::Clients | Tab::Settings)
+    }
     const fn icon(self) -> widgets::Icon {
         match self {
             Tab::Space => widgets::Icon::Relation,
@@ -95,6 +103,14 @@ impl Tab {
 }
 /// Below this width the sidebar keeps only its icons, so the content keeps its room.
 const COMPACT_WIDTH: f32 = 760.0;
+/// The sidebar with names, and with icons only. On macOS the narrow one still holds all three
+/// window controls.
+const SIDEBAR: f32 = 216.0;
+const SIDEBAR_ICONS: f32 = if cfg!(target_os = "macos") {
+    84.0
+} else {
+    60.0
+};
 /// How often a window that rests looks at the system's languages and for a second launch.
 const TICK: std::time::Duration = std::time::Duration::from_secs(1);
 /// A window with its title bar overlaid leaves this much for the window controls.
@@ -103,19 +119,64 @@ const TITLE_BAR: f32 = if cfg!(target_os = "macos") {
 } else {
     10.0
 };
+/// What an area that runs operations holds. Each has its own, so an input written for one area is
+/// never run from another.
+struct Form {
+    operation: String,
+    draft: String,
+    /// The authorization of this operation with this input. It lasts for one request.
+    confirmed: bool,
+}
+impl Form {
+    fn new(operation: &str) -> Self {
+        Self {
+            operation: operation.to_owned(),
+            draft: "{}".to_owned(),
+            confirmed: false,
+        }
+    }
+    fn writes(&self) -> bool {
+        huda::api::contracts::OPERATIONS
+            .iter()
+            .any(|op| op.name == self.operation && !op.read_only)
+    }
+}
+/// What Sources and Integrations offer. The Editor has every operation.
+const SOURCE_OPERATIONS: [&str; 9] = [
+    "get_knowledge_providers",
+    "set_provider_policy",
+    "admit_source",
+    "ingest_source",
+    "get_source",
+    "withdraw_source",
+    "expand_knowledge",
+    "get_job",
+    "cancel_job",
+];
+const INTEGRATION_OPERATIONS: [&str; 7] = [
+    "bridge_status",
+    "configure_bridge",
+    "capture_bridge",
+    "status",
+    "set_offline",
+    "add_principal",
+    "revoke_principal",
+];
 struct Desktop {
     client: Client,
     clients: clients::Panel,
     tab: Tab,
-    operation: String,
-    draft: String,
+    /// The person chose the sidebar without its names.
+    sidebar_collapsed: bool,
+    editor: Form,
+    sources: Form,
+    integrations: Form,
     question: String,
     language: String,
     expansion: String,
     results: results::Results,
     pending: Option<mpsc::Receiver<Answer>>,
     cancellation: Arc<AtomicBool>,
-    confirm_mutation: bool,
     /// The setup step the helper is running; requests, unlike setup, can be cancelled.
     pending_setup: Option<Setup>,
     /// The pending request adds an entity's relations to the answer on screen.
@@ -159,21 +220,16 @@ impl Desktop {
             clients: clients::Panel::new(profile.clone(), context.clone()),
             client: Client::new(profile, "owner", true),
             tab: Tab::Space,
-            operation: "explore_relations".into(),
-            draft: "{}".into(),
+            sidebar_collapsed: false,
+            editor: Form::new("explore_relations"),
+            sources: Form::new(SOURCE_OPERATIONS[0]),
+            integrations: Form::new(INTEGRATION_OPERATIONS[0]),
             question: String::new(),
             language: "en".into(),
             expansion: "off".into(),
-            results: results::Results::new(Text::With(
-                &m::WELCOME,
-                vec![
-                    ("app", Text::Verbatim(huda::APP_NAME.into())),
-                    ("version", Text::Verbatim(huda::VERSION.into())),
-                ],
-            )),
+            results: results::Results::new(),
             pending: None,
             cancellation: Arc::new(AtomicBool::new(false)),
-            confirm_mutation: false,
             pending_setup: None,
             pending_expansion: false,
             needs_restore: false,
@@ -230,7 +286,13 @@ impl Desktop {
             context.request_repaint();
         });
         self.pending = Some(receiver);
-        self.confirm_mutation = false;
+        self.withdraw_authorizations();
+    }
+    /// An authorization is for one request. Whatever is sent next needs its own, in every area.
+    fn withdraw_authorizations(&mut self) {
+        for form in [&mut self.editor, &mut self.sources, &mut self.integrations] {
+            form.confirmed = false;
+        }
     }
     fn poll(&mut self) {
         if let Some(receiver) = &self.pending {
@@ -488,10 +550,7 @@ impl eframe::App for Desktop {
             }
             // Only after the event loop runs: it replaces the menu macOS would otherwise name
             // after the executable file.
-            match shell::AppMenu::create(&locale) {
-                Ok(menu) => self.app_menu = menu,
-                Err(error) => self.shell_status = error.into(),
-            }
+            self.create_menu(&locale);
             self.startup_request(None); // Read only; never enables autostart on launch.
         }
         if let Some(receiver) = &self.startup_pending {
@@ -526,14 +585,11 @@ impl eframe::App for Desktop {
         for event in events {
             match event {
                 shell::Action::Show => shell::show(context),
-                shell::Action::Ask => {
-                    self.tab = Tab::Ask;
+                shell::Action::Open(tab) => {
+                    self.tab = tab;
                     shell::show(context);
                 }
-                shell::Action::Settings => {
-                    self.tab = Tab::Settings;
-                    shell::show(context);
-                }
+                shell::Action::Sidebar => self.toggle_sidebar(context),
                 shell::Action::Startup => {
                     if let Some(state) = self.startup_state {
                         self.startup_request(Some(!state));
@@ -590,10 +646,19 @@ impl Desktop {
             tray.relabel(&locale);
         }
         if self.app_menu.is_some() {
-            match shell::AppMenu::create(&locale) {
-                Ok(menu) => self.app_menu = menu,
-                Err(error) => self.shell_status = error.into(),
-            }
+            self.create_menu(&locale);
+        }
+    }
+    fn create_menu(&mut self, locale: &i18n::Locale) {
+        match shell::AppMenu::create(locale, self.sidebar_collapsed) {
+            Ok(menu) => self.app_menu = menu,
+            Err(error) => self.shell_status = error.into(),
+        }
+    }
+    fn toggle_sidebar(&mut self, context: &egui::Context) {
+        self.sidebar_collapsed.toggle();
+        if let Some(menu) = &self.app_menu {
+            menu.sidebar(&i18n::of(context), self.sidebar_collapsed);
         }
     }
     /// Automatic follows a change of the system's languages. A frame may come much sooner than
@@ -632,10 +697,8 @@ impl Desktop {
                 egui::Frame::new()
                     .fill(palette.window)
                     .inner_margin(egui::Margin {
-                        left: 24,
-                        right: 24,
                         top: TITLE_BAR as i8 + 6,
-                        bottom: 16,
+                        ..egui::Margin::ZERO
                     }),
             )
             .show(ui, |ui| {
@@ -668,7 +731,8 @@ impl Desktop {
     }
     fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
         let palette = theme::palette(ui.ctx());
-        let compact = ui.available_width() < COMPACT_WIDTH;
+        let narrow = ui.available_width() < COMPACT_WIDTH;
+        let compact = narrow || self.sidebar_collapsed;
         let t = i18n::of(ui.ctx());
         // At the edge the language starts from.
         let panel = if t.is_rtl() {
@@ -678,7 +742,7 @@ impl Desktop {
         };
         panel
             .resizable(false)
-            .exact_size(if compact { 56.0 } else { 212.0 })
+            .exact_size(if compact { SIDEBAR_ICONS } else { SIDEBAR })
             .frame(
                 egui::Frame::new()
                     .fill(palette.sidebar)
@@ -694,35 +758,65 @@ impl Desktop {
                     node.set_role(egui::accesskit::Role::Navigation);
                     node.set_label(t.get(&m::NAV_AREAS));
                 });
-                ui.with_layout(widgets::column(ui.ctx()), |ui| self.areas_ui(ui, compact));
+                ui.with_layout(widgets::column(ui.ctx()), |ui| {
+                    self.areas_ui(ui, compact, narrow);
+                });
             });
     }
-    fn areas_ui(&mut self, ui: &mut egui::Ui, compact: bool) {
+    fn areas_ui(&mut self, ui: &mut egui::Ui, compact: bool, narrow: bool) {
         let palette = theme::palette(ui.ctx());
         let t = i18n::of(ui.ctx());
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.horizontal(|ui| {
-            widgets::monogram(ui, 20.0);
-            if !compact {
-                ui.label(
-                    egui::RichText::new(huda::APP_NAME)
-                        .font(egui::FontId::new(15.0, theme::semibold())),
+        let mut toggled = false;
+        if narrow {
+            // There is no room for the names, so there is nothing to choose.
+            ui.vertical_centered(|ui| widgets::monogram(ui, theme::CONTROL));
+        } else {
+            let name = t.get(if compact {
+                &m::NAV_EXPAND
+            } else {
+                &m::NAV_COLLAPSE
+            });
+            let mut toggle = |ui: &mut egui::Ui| {
+                let button = widgets::icon_button(ui, widgets::Icon::Sidebar, name);
+                toggled = button.clicked();
+                widgets::hint(button, name);
+            };
+            if compact {
+                ui.vertical_centered(toggle);
+            } else {
+                widgets::row_with_trailing(
+                    ui,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            widgets::monogram(ui, 20.0);
+                            let name = egui::RichText::new(huda::APP_NAME);
+                            widgets::label(ui, name.font(theme::title()));
+                        });
+                    },
+                    &mut toggle,
                 );
             }
-        });
-        ui.add_space(10.0);
+        }
+        if toggled {
+            self.toggle_sidebar(&ui.ctx().clone());
+        }
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.add_space(6.0);
         for (title, tabs) in Tab::GROUPS {
+            ui.add_space(12.0);
             if !compact {
-                ui.add_space(6.0);
-                widgets::label(
-                    ui,
-                    egui::RichText::new(t.get(title))
-                        .font(theme::section_title())
-                        .color(palette.secondary),
-                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = 18.0;
+                    ui.add_space(8.0);
+                    widgets::label(
+                        ui,
+                        egui::RichText::new(t.get(title))
+                            .font(theme::group_title())
+                            .color(palette.secondary),
+                    );
+                });
                 ui.add_space(2.0);
-            } else {
-                ui.add_space(8.0);
             }
             for tab in tabs {
                 let selected = self.tab == *tab;
@@ -739,102 +833,202 @@ impl Desktop {
             self.clients.open();
         }
         let t = i18n::of(ui.ctx());
-        widgets::page_header(ui, t.get(self.tab.title()), t.get(self.tab.subtitle()));
-        if self.pending.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                let progress = self
-                    .pending_setup
-                    .map_or(&m::REQUEST_PROGRESS, Setup::progress);
-                widgets::label(ui, t.get(progress));
-                let cancellable = self.pending_setup.is_none();
-                if widgets::button_enabled(ui, cancellable, t.get(&m::REQUEST_CANCEL)).clicked() {
-                    self.cancellation.store(true, Ordering::Release);
-                }
-            });
-            ui.add_space(6.0);
-        }
         let tab = self.tab;
-        // Every area that asks the Core offers setup first, not only Relation Space.
-        if self.needs_setup() && !matches!(tab, Tab::Clients | Tab::Settings) {
-            ui.add_enabled_ui(self.pending.is_none(), |ui| self.setup_ui(ui));
-        }
-        ui.add_enabled_ui(self.pending.is_none(), |ui| match tab {
-            Tab::Space => self.space_ui(ui),
-            Tab::Ask => self.ask_ui(ui),
-            Tab::Editor | Tab::Sources | Tab::Integrations => self.operation_ui(ui),
-            Tab::Clients => self.clients.ui(ui),
-            Tab::Diagnostics => self.diagnostics_ui(ui),
-            Tab::Settings => self.settings_ui(ui),
+        widgets::pinned(ui, |ui| {
+            let (title, subtitle) = (t.get(tab.title()), t.get(tab.subtitle()));
+            widgets::page_header(ui, title, subtitle, |ui| match tab {
+                Tab::Space => self.space_actions(ui),
+                Tab::Clients => self.clients.actions(ui),
+                _ => {}
+            });
+            self.progress_ui(ui);
         });
-        // These two ask the Core nothing, so they have no answer to show.
-        if !matches!(self.tab, Tab::Clients | Tab::Settings) {
-            ui.add_space(4.0);
-            if let Some(expand) = self.results.ui(ui) {
-                self.expand(&expand);
+        let expand = widgets::page(ui, tab.title().id, |ui, sight| {
+            if self.pending.is_some() {
+                ui.disable();
             }
+            // Every area that asks the Core offers setup first, not only Relation Space.
+            let needs_setup = self.needs_setup();
+            if needs_setup && tab.asks_the_core() {
+                self.setup_ui(ui);
+            }
+            match tab {
+                Tab::Space => {}
+                Tab::Ask => self.ask_ui(ui),
+                Tab::Editor | Tab::Sources | Tab::Integrations => self.operation_ui(ui),
+                Tab::Clients => self.clients.ui(ui),
+                Tab::Diagnostics => self.diagnostics_ui(ui),
+                Tab::Settings => self.settings_ui(ui),
+            }
+            if !tab.asks_the_core() {
+                return None;
+            }
+            if self.results.is_empty() && !needs_setup {
+                let (title, detail) = if tab == Tab::Space {
+                    (&m::SPACE_EMPTY, Some(t.get(&m::SPACE_EMPTY_DETAIL)))
+                } else {
+                    (&m::RESULT_NONE, None)
+                };
+                widgets::empty(ui, sight, tab.icon(), t.get(title), detail);
+            }
+            self.results.ui(ui, sight)
+        });
+        if let Some(expand) = expand {
+            self.expand(&expand);
         }
     }
-    fn setup_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(setup) = self.setup() else {
+    /// What the Core is being asked, and the way to stop it, above whatever is on screen.
+    fn progress_ui(&mut self, ui: &mut egui::Ui) {
+        if self.pending.is_none() {
             return;
-        };
+        }
         let t = i18n::of(ui.ctx());
         widgets::section(ui, None, |section| {
             section.row(|ui| {
                 widgets::row_with_trailing(
                     ui,
                     |ui| {
-                        widgets::row_title(ui, t.get(setup.title()));
-                        widgets::row_detail(ui, t.get(setup.detail()));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.add(egui::Spinner::new().size(16.0));
+                            let progress = self
+                                .pending_setup
+                                .map_or(&m::REQUEST_PROGRESS, Setup::progress);
+                            widgets::label(ui, t.get(progress));
+                        });
                     },
                     |ui| {
-                        if widgets::primary_button(ui, t.get(setup.action())).clicked() {
-                            self.run_setup(setup);
+                        // Setup, unlike a request, cannot be cancelled.
+                        let request = self.pending_setup.is_none();
+                        if widgets::button_enabled(ui, request, t.get(&m::REQUEST_CANCEL)).clicked()
+                        {
+                            self.cancellation.store(true, Ordering::Release);
                         }
                     },
                 );
             });
         });
     }
-    fn space_ui(&mut self, ui: &mut egui::Ui) {
+    /// Relation Space can show nothing before setup, so there the step fills the area. Elsewhere
+    /// it is a row above the area's own controls.
+    fn setup_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(setup) = self.setup() else {
+            return;
+        };
         let t = i18n::of(ui.ctx());
-        // One primary action: before setup, that is setup.
-        let needs_setup = self.needs_setup();
-        ui.horizontal(|ui| {
-            let explore = t.get(&m::SPACE_EXPLORE);
-            let explore = if needs_setup {
-                widgets::button(ui, explore)
-            } else {
-                widgets::primary_button(ui, explore)
-            };
-            if explore.clicked() {
-                self.submit("explore_relations", json!({}));
-            }
-            if widgets::button(ui, t.get(&m::SPACE_TYPES)).clicked() {
-                self.submit("list_relation_types", json!({}));
-            }
-            if widgets::button(ui, t.get(&m::SPACE_PROPOSALS)).clicked() {
-                self.submit("list_proposals", json!({}));
-            }
-        });
-        widgets::row_detail(ui, t.get(&m::SPACE_HINT));
+        let (title, detail) = (t.get(setup.title()), t.get(setup.detail()));
+        let action = t.get(setup.action());
+        let mut chosen = false;
+        if self.tab == Tab::Space {
+            chosen = widgets::first_step(ui, title, detail, action);
+        } else {
+            widgets::section(ui, None, |section| {
+                section.row(|ui| {
+                    widgets::row_with_trailing(
+                        ui,
+                        |ui| {
+                            widgets::row_title(ui, title);
+                            widgets::row_detail(ui, detail);
+                        },
+                        |ui| chosen = widgets::primary_button(ui, action).clicked(),
+                    );
+                });
+            });
+        }
+        if chosen {
+            self.run_setup(setup);
+        }
     }
+    fn space_actions(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::of(ui.ctx());
+        if self.pending.is_some() {
+            ui.disable();
+        }
+        if widgets::button(ui, t.get(&m::SPACE_TYPES)).clicked() {
+            self.submit("list_relation_types", json!({}));
+        }
+        if widgets::button(ui, t.get(&m::SPACE_PROPOSALS)).clicked() {
+            self.submit("list_proposals", json!({}));
+        }
+        // One primary action: before setup, that is setup.
+        let explore = t.get(&m::SPACE_EXPLORE);
+        let explore = if self.needs_setup() {
+            widgets::button(ui, explore)
+        } else {
+            widgets::primary_button(ui, explore)
+        };
+        if explore.clicked() {
+            self.submit("explore_relations", json!({}));
+        }
+    }
+    /// One composer: the question, how to answer it, and the button that asks.
     fn ask_ui(&mut self, ui: &mut egui::Ui) {
         let t = i18n::of(ui.ctx());
-        let example = bidi::hint(ui, t.get(&m::ASK_EXAMPLE));
+        let palette = theme::palette(ui.ctx());
         let id = ui.make_persistent_id("question");
-        let question = bidi::field(ui, id, &mut self.question, bidi::Kind::Text, |field| {
-            field
-                .hint_text(example)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY)
+        let ready = !self.question.trim().is_empty();
+        // Return starts a new line in the question, so asking takes Command as well.
+        let shortcut = |input: &mut egui::InputState| {
+            input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+        };
+        let mut ask = ui.input_mut(shortcut) && ready;
+        let card = widgets::card(palette).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let example = bidi::hint(ui, t.get(&m::ASK_EXAMPLE));
+            let question = bidi::field(ui, id, &mut self.question, bidi::Kind::Text, |field| {
+                field
+                    .hint_text(example)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 12)))
+            });
+            widgets::labelled(&question, t.get(&m::ASK_QUESTION));
+            let options = egui::Margin {
+                left: 14,
+                right: 10,
+                top: 0,
+                bottom: 10,
+            };
+            egui::Frame::new().inner_margin(options).show(ui, |ui| {
+                widgets::row_with_trailing(
+                    ui,
+                    |ui| self.ask_options(ui),
+                    |ui| {
+                        let button =
+                            |ui: &mut egui::Ui| widgets::primary_button(ui, t.get(&m::ASK_TITLE));
+                        ask |= ui.add_enabled(ready, button).clicked();
+                    },
+                );
+            });
+            question
         });
-        widgets::labelled(&question, t.get(&m::ASK_QUESTION));
+        widgets::shaped(&card.inner, card.response.rect, theme::SECTION_CORNER);
+        ui.add_space(4.0);
+        widgets::footnote(ui, t.get(&m::ASK_HINT));
+        ui.add_space(12.0);
+        if ask {
+            self.submit(
+                "ask_huda",
+                json!({"question": self.question, "language": self.language, "expansion_mode": self.expansion}),
+            );
+        }
+    }
+    fn ask_options(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::of(ui.ctx());
         ui.horizontal(|ui| {
-            let caption = widgets::label(ui, t.get(&m::ASK_LANGUAGE));
-            ui.add(egui::TextEdit::singleline(&mut self.language).desired_width(48.0))
-                .labelled_by(caption.id);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let color = theme::palette(ui.ctx()).secondary;
+            let caption = egui::RichText::new(t.get(&m::ASK_LANGUAGE)).color(color);
+            let caption = widgets::label(ui, caption);
+            let id = ui.make_persistent_id("answer-language");
+            let frame = widgets::field_frame(ui, id);
+            let language = egui::TextEdit::singleline(&mut self.language)
+                .id(id)
+                .desired_width(48.0)
+                .min_size(egui::vec2(0.0, theme::CONTROL))
+                .frame(frame);
+            let language = ui.add(language).labelled_by(caption.id);
+            widgets::shaped(&language, language.rect, theme::CORNER);
             let research = [
                 ("off", &m::ASK_RESEARCH_OFF),
                 ("suggest", &m::ASK_RESEARCH_SUGGEST),
@@ -845,77 +1039,121 @@ impl Desktop {
                 ui,
                 "expansion",
                 t.get(&m::ASK_RESEARCH),
-                150.0,
+                120.0,
                 &mut self.expansion,
                 &research,
             );
-            if widgets::primary_button(ui, t.get(&m::ASK_TITLE)).clicked() {
-                self.submit(
-                    "ask_huda",
-                    json!({"question": self.question, "language": self.language, "expansion_mode": self.expansion}),
-                );
-            }
         });
-        widgets::row_detail(ui, t.get(&m::ASK_HINT));
+    }
+    /// The form of the area on screen and the operations it offers.
+    fn form(&mut self) -> (&mut Form, Vec<(String, String)>) {
+        let named = |name: &str| (name.to_owned(), name.to_owned());
+        match self.tab {
+            Tab::Sources => (
+                &mut self.sources,
+                SOURCE_OPERATIONS.into_iter().map(named).collect(),
+            ),
+            Tab::Integrations => (
+                &mut self.integrations,
+                INTEGRATION_OPERATIONS.into_iter().map(named).collect(),
+            ),
+            _ => {
+                let all = huda::api::contracts::OPERATIONS.iter();
+                (&mut self.editor, all.map(|op| named(op.name)).collect())
+            }
+        }
     }
     fn operation_ui(&mut self, ui: &mut egui::Ui) {
         let t = i18n::of(ui.ctx());
-        widgets::row_detail(ui, t.get(&m::OPERATION_HINT));
-        if self.tab == Tab::Sources {
-            widgets::row_detail(ui, t.get(&m::OPERATION_PROVIDERS));
-        }
-        ui.add_space(4.0);
-        let operations: Vec<(String, String)> = huda::api::contracts::OPERATIONS
-            .iter()
-            .map(|operation| (operation.name.to_owned(), operation.name.to_owned()))
-            .collect();
-        // An authorization covers the operation and the JSON it was given for, no other.
-        if widgets::picker(
-            ui,
-            "operation",
-            t.get(&m::OPERATION),
-            280.0,
-            &mut self.operation,
-            &operations,
-        )
-        .changed()
-        {
-            self.confirm_mutation = false;
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("editor")
-            .max_height(180.0)
-            .show(ui, |ui| {
+        let sources = self.tab == Tab::Sources;
+        let (form, operations) = self.form();
+        let mut run = false;
+        widgets::section(ui, None, |section| {
+            section.row(|ui| {
+                let effect = if form.writes() {
+                    &m::OPERATION_WRITES
+                } else {
+                    &m::OPERATION_READS
+                };
+                widgets::row_with_trailing(
+                    ui,
+                    |ui| {
+                        widgets::row_title(ui, t.get(&m::OPERATION));
+                        widgets::row_detail(ui, t.get(effect));
+                    },
+                    |ui| {
+                        // An authorization covers the operation and the JSON it was given for, no
+                        // other.
+                        if widgets::picker(
+                            ui,
+                            "operation",
+                            t.get(&m::OPERATION),
+                            240.0,
+                            &mut form.operation,
+                            &operations,
+                        )
+                        .changed()
+                        {
+                            form.confirmed = false;
+                        }
+                    },
+                );
+            });
+            section.row(|ui| {
                 let id = ui.make_persistent_id("draft");
-                let input = bidi::field(ui, id, &mut self.draft, bidi::Kind::Code, |field| {
-                    field.desired_rows(7).desired_width(f32::INFINITY)
+                let field = widgets::field_frame(ui, id).show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("draft-scroll")
+                        .max_height(200.0)
+                        .show(ui, |ui| {
+                            bidi::field(ui, id, &mut form.draft, bidi::Kind::Code, |field| {
+                                field
+                                    .desired_rows(8)
+                                    .desired_width(f32::INFINITY)
+                                    .frame(egui::Frame::NONE)
+                            })
+                        })
+                        .inner
                 });
+                let input = field.inner;
                 if input.changed() {
-                    self.confirm_mutation = false;
+                    form.confirmed = false;
                 }
                 widgets::labelled(&input, t.get(&m::OPERATION_INPUT));
+                widgets::shaped(&input, field.response.rect, theme::CORNER);
             });
-        let write = huda::api::contracts::OPERATIONS
-            .iter()
-            .any(|op| op.name == self.operation && !op.read_only);
-        if write {
-            widgets::checkbox(
-                ui,
-                &mut self.confirm_mutation,
-                t.get(&m::OPERATION_AUTHORIZE),
-            );
-        }
-        ui.add_enabled_ui(!write || self.confirm_mutation, |ui| {
-            if widgets::primary_button(ui, t.get(&m::OPERATION_RUN)).clicked() {
-                match serde_json::from_str(&self.draft) {
-                    Ok(value) => {
-                        let operation = self.operation.clone();
-                        self.submit(&operation, value);
-                    }
-                    Err(_) => self.results.message(&m::OPERATION_INVALID),
-                }
-            }
+            section.row(|ui| {
+                let writes = form.writes();
+                let allowed = !writes || form.confirmed;
+                widgets::row_with_trailing(
+                    ui,
+                    |ui| {
+                        if writes {
+                            let sentence = t.get(&m::OPERATION_AUTHORIZE);
+                            widgets::checkbox(ui, &mut form.confirmed, sentence);
+                        }
+                    },
+                    |ui| {
+                        let button = |ui: &mut egui::Ui| {
+                            widgets::primary_button(ui, t.get(&m::OPERATION_RUN))
+                        };
+                        run = ui.add_enabled(allowed, button).clicked();
+                    },
+                );
+            });
         });
+        run &= !form.writes() || form.confirmed;
+        let request = run.then(|| (form.operation.clone(), serde_json::from_str(&form.draft)));
+        widgets::footnote(ui, t.get(&m::OPERATION_HINT));
+        if sources {
+            widgets::footnote(ui, t.get(&m::OPERATION_PROVIDERS));
+        }
+        ui.add_space(12.0);
+        match request {
+            Some((operation, Ok(input))) => self.submit(&operation, input),
+            Some((_, Err(_))) => self.results.attention(&m::OPERATION_INVALID),
+            None => {}
+        }
     }
     fn diagnostics_ui(&mut self, ui: &mut egui::Ui) {
         let t = i18n::of(ui.ctx());
@@ -955,7 +1193,8 @@ impl Desktop {
         if let Some(operation) = asked {
             self.submit(operation, json!({}));
         }
-        widgets::row_detail(ui, t.get(&m::BACKUP_HINT));
+        widgets::footnote(ui, t.get(&m::BACKUP_HINT));
+        ui.add_space(12.0);
     }
     /// The language of the interface: what was chosen, and what is on screen because of it.
     fn language_row(&self, ui: &mut egui::Ui) -> Option<Option<Language>> {
@@ -1062,13 +1301,11 @@ impl Desktop {
         widgets::section(ui, Some(t.get(&m::ABOUT)), |section| {
             section.row(|ui| {
                 ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    widgets::monogram(ui, 36.0);
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    widgets::app_icon(ui, 52.0);
                     ui.with_layout(widgets::column(ui.ctx()), |ui| {
-                        ui.label(
-                            egui::RichText::new(huda::APP_NAME)
-                                .font(egui::FontId::new(15.0, theme::semibold())),
-                        );
+                        let name = egui::RichText::new(huda::APP_NAME);
+                        widgets::label(ui, name.font(theme::title()));
                         widgets::label(ui, t.known(huda::DESCRIPTION));
                         let version = [("version", huda::VERSION), ("id", huda::APP_ID)];
                         widgets::row_detail(ui, &t.with(&m::ABOUT_VERSION, &version));
@@ -1077,6 +1314,8 @@ impl Desktop {
                     });
                 });
             });
+        });
+        widgets::section(ui, None, |section| {
             section.row(|ui| {
                 widgets::row_with_trailing(
                     ui,

@@ -35,6 +35,8 @@ messages! {
     NAV_KNOWLEDGE: "nav.knowledge" = "Knowledge";
     NAV_CONNECTIONS: "nav.connections" = "Connections";
     NAV_SYSTEM: "nav.system" = "System";
+    NAV_COLLAPSE: "nav.collapse" = "Collapse Sidebar";
+    NAV_EXPAND: "nav.expand" = "Expand Sidebar";
     SPACE_TITLE: "space.title" = "Relation Space";
     SPACE_SUBTITLE: "space.subtitle" = "Typed relations and the assertions behind them.";
     ASK_TITLE: "ask.title" = "Ask Huda";
@@ -53,7 +55,6 @@ messages! {
     SETTINGS_SUBTITLE: "settings.subtitle" = "Huda's language, and how it starts and keeps running on this computer.";
 
     // Requests to the Core
-    WELCOME: "welcome" = "{app} {version} is a desktop source candidate. No source scans, model downloads or provider requests occur on launch.";
     REQUEST_PROGRESS: "request.progress" = "Request in progress";
     REQUEST_CANCEL: "request.cancel" = "Cancel Request";
     REQUEST_STOPPED: "request.stopped" = "Client worker stopped; no automatic retry or mutation was attempted.";
@@ -76,7 +77,8 @@ messages! {
     SPACE_EXPLORE: "space.explore" = "Explore Relations";
     SPACE_TYPES: "space.types" = "Registered Types";
     SPACE_PROPOSALS: "space.proposals" = "Review Proposals";
-    SPACE_HINT: "space.hint" = "Relations are primary · Evidence is optional · Context never grants permission";
+    SPACE_EMPTY: "space.empty" = "Your relations appear here";
+    SPACE_EMPTY_DETAIL: "space.empty.detail" = "Choose Explore Relations to read them. Opening Huda scans no source, downloads no model and asks no provider.";
 
     // Ask Huda
     ASK_QUESTION: "ask.question" = "Question";
@@ -92,6 +94,8 @@ messages! {
     OPERATION: "operation" = "Operation";
     OPERATION_HINT: "operation.hint" = "Advanced JSON forms use the actual handler schemas (`huda contracts`). Refresh status to obtain the current policy epoch. Publication validates roles, scope, versions and consent in Core.";
     OPERATION_PROVIDERS: "operation.providers" = "Provider permissions are independent: may_fetch, auto_register_provider_types, auto_admit_structured, auto_admit_semantic. Public search terms require explicit approval. Raw questions are never automatically approved for disclosure.";
+    OPERATION_READS: "operation.reads" = "This operation only reads.";
+    OPERATION_WRITES: "operation.writes" = "This operation can change something, so it needs your authorization.";
     OPERATION_INPUT: "operation.input" = "Operation input as JSON";
     OPERATION_AUTHORIZE: "operation.authorize" = "I explicitly authorize this operation with the displayed JSON and current policy/version";
     OPERATION_RUN: "operation.run" = "Run Operation";
@@ -146,9 +150,16 @@ messages! {
     MENU_HIDE: "menu.hide" = "Hide Huda";
     MENU_HIDE_OTHERS: "menu.hide_others" = "Hide Others";
     MENU_SHOW_ALL: "menu.show_all" = "Show All";
+    MENU_VIEW: "menu.view" = "View";
+    MENU_FULL_SCREEN: "menu.full_screen" = "Enter Full Screen";
+    MENU_WINDOW: "menu.window" = "Window";
+    MENU_CLOSE: "menu.close" = "Close Window";
+    MENU_MINIMIZE: "menu.minimize" = "Minimize";
+    MENU_ZOOM: "menu.zoom" = "Zoom";
     START_FAILED: "start.failed" = "Huda could not start";
 
     // Answers
+    RESULT_NONE: "result.none" = "The result appears here";
     RESULT_LIST: "result.list" = "List";
     RESULT_READABLE: "result.readable" = "Readable";
     RESULT_GRAPH: "result.graph" = "Graph";
@@ -213,6 +224,7 @@ messages! {
     CLIENTS_ENTRY_HINT: "clients.entry_hint" = "An entry holds a command and no secret: the client starts Huda itself, and Huda reads its credential from the OS secret store.";
     CLIENTS_SETUP_FIRST: "clients.setup_first" = "Initialize the profile in Relation Space first, or a client's tools will report that it is missing.";
     CLIENTS_SEARCH: "clients.search" = "Search clients";
+    CLIENTS_NONE: "clients.none" = "No client matches your search.";
     CLIENTS_REFRESH: "clients.refresh" = "Refresh";
     CLIENTS_CHECK_STOPPED: "clients.check_stopped" = "The client check stopped; nothing else was attempted.";
     CLIENT_CONNECT: "client.connect" = "Connect";

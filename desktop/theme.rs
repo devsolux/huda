@@ -2,8 +2,8 @@
 //! each appearance. Appearance follows the system, so there is no setting for it. Colors come
 //! from the icon: the deep blue field for actions and the amber crossbar for relations.
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
-    Theme, ThemePreference, Visuals,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke,
+    TextStyle, Theme, ThemePreference, Visuals,
 };
 use std::sync::Arc;
 
@@ -14,26 +14,39 @@ pub struct Palette {
     pub sidebar: Color32,
     /// A grouped section on the window.
     pub surface: Color32,
+    /// A button, a segmented control and a relation's party, at rest and under the pointer.
     pub control: Color32,
     pub control_hover: Color32,
+    pub control_pressed: Color32,
+    /// The chosen segment of a segmented control, raised above its track.
+    pub thumb: Color32,
+    /// A hairline between rows and around a section.
     pub separator: Color32,
+    /// The edge of something to type in, stronger than a hairline.
+    pub outline: Color32,
     pub text: Color32,
     pub secondary: Color32,
     /// Placeholders and the quietest supporting text.
     pub tertiary: Color32,
     /// The fill of a primary button.
     pub accent: Color32,
+    pub accent_hover: Color32,
+    pub accent_pressed: Color32,
     pub on_accent: Color32,
     pub accent_text: Color32,
     /// The fill of the selected sidebar row and of selected text.
     pub selection: Color32,
     /// The crossbar of the icon: only ever a relation or the current place.
     pub crossbar: Color32,
+    /// The crossbar on the blue field of the icon itself.
+    pub mark: Color32,
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
     pub on_danger: Color32,
     pub danger_fill: Color32,
+    pub danger_hover: Color32,
+    pub danger_pressed: Color32,
 }
 
 const fn hex(value: u32) -> Color32 {
@@ -41,47 +54,63 @@ const fn hex(value: u32) -> Color32 {
 }
 
 pub const LIGHT: Palette = Palette {
-    window: hex(0xF5F5F7),
-    sidebar: hex(0xE8E8ED),
+    window: hex(0xF6F6F8),
+    sidebar: hex(0xECECF1),
     surface: hex(0xFFFFFF),
-    control: hex(0xFFFFFF),
-    control_hover: hex(0xEDEDF2),
-    separator: hex(0xD8D8DE),
+    control: hex(0xE8E8ED),
+    control_hover: hex(0xDEDEE5),
+    control_pressed: hex(0xD0D0D9),
+    thumb: hex(0xFFFFFF),
+    separator: hex(0xE3E3E9),
+    outline: hex(0xC9C9D2),
     text: hex(0x1D1D1F),
     secondary: hex(0x55555C),
     tertiary: hex(0x68686F),
     accent: hex(0x0F5BD7),
+    accent_hover: hex(0x0C50C0),
+    accent_pressed: hex(0x0A42A0),
     on_accent: hex(0xFFFFFF),
     accent_text: hex(0x0B57D0),
-    selection: hex(0xD3E0F8),
-    crossbar: hex(0xB26A00),
+    selection: hex(0xD6E2F9),
+    crossbar: hex(0xBC6C00),
+    mark: hex(0xFFA726),
     success: hex(0x15702F),
     warning: hex(0x8A5300),
     danger: hex(0xB3261E),
     on_danger: hex(0xFFFFFF),
     danger_fill: hex(0xC42B1C),
+    danger_hover: hex(0xAE2417),
+    danger_pressed: hex(0x931D12),
 };
 
 pub const DARK: Palette = Palette {
     window: hex(0x1C1C1E),
-    sidebar: hex(0x262628),
-    surface: hex(0x2A2A2D),
-    control: hex(0x3A3A3D),
-    control_hover: hex(0x48484C),
-    separator: hex(0x3E3E42),
+    sidebar: hex(0x252527),
+    surface: hex(0x29292C),
+    control: hex(0x3A3A3E),
+    control_hover: hex(0x46464B),
+    control_pressed: hex(0x55555B),
+    thumb: hex(0x636369),
+    separator: hex(0x39393D),
+    outline: hex(0x55555B),
     text: hex(0xF5F5F7),
     secondary: hex(0xB4B4BA),
     tertiary: hex(0x9C9CA3),
     accent: hex(0x1F6FEB),
+    accent_hover: hex(0x1A63D6),
+    accent_pressed: hex(0x1554BA),
     on_accent: hex(0xFFFFFF),
     accent_text: hex(0x8AB8FF),
     selection: hex(0x2C3F63),
     crossbar: hex(0xFFB340),
+    mark: hex(0xFFA726),
     success: hex(0x56D364),
     warning: hex(0xFFB340),
     danger: hex(0xFF8A80),
     on_danger: hex(0xFFFFFF),
     danger_fill: hex(0xC42B1C),
+    danger_hover: hex(0xAE2417),
+    danger_pressed: hex(0x931D12),
 };
 
 /// The palette of the appearance on screen.
@@ -92,8 +121,14 @@ pub fn palette(context: &egui::Context) -> &'static Palette {
     }
 }
 
-pub const CORNER: u8 = 6;
-pub const SECTION_CORNER: u8 = 9;
+/// The shapes, each concentric with what holds it: a menu entry in a menu, a party or a field in
+/// a section, a section in the window. A button is a capsule.
+pub const ENTRY_CORNER: u8 = 6;
+pub const CORNER: u8 = 8;
+pub const SECTION_CORNER: u8 = 12;
+/// The default macOS control height.
+pub const CONTROL: f32 = 28.0;
+pub const CAPSULE: u8 = 14;
 
 const MEDIUM: &str = "huda-medium";
 const SEMIBOLD: &str = "huda-semibold";
@@ -119,13 +154,21 @@ pub fn arabic(family: &FontFamily) -> FontFamily {
     FontFamily::Name(name.into())
 }
 
-/// A body-sized emphasis, the macOS Headline role.
+/// A body-sized emphasis, the macOS Headline role. A section title is set in it as well.
 pub fn headline() -> FontId {
     FontId::new(13.0, semibold())
 }
-/// A section title, the macOS Subheadline role with its emphasized weight.
-pub fn section_title() -> FontId {
+/// The title of a sheet or of an empty area, the macOS Title 2 role.
+pub fn title() -> FontId {
+    FontId::new(17.0, semibold())
+}
+/// A group of the sidebar, the macOS Subheadline role with its emphasized weight.
+pub fn group_title() -> FontId {
     FontId::new(11.0, semibold())
+}
+/// The words of a control, the macOS Body role with its emphasized weight.
+pub fn control() -> FontId {
+    FontId::new(13.0, medium())
 }
 /// The supporting line of a row, the macOS Subheadline role.
 pub fn subheadline() -> FontId {
@@ -265,12 +308,19 @@ fn definitions(faces: Option<Faces>, arabic: Option<Arabic>) -> FontDefinitions 
 }
 
 fn visuals(base: Visuals, palette: &Palette) -> Visuals {
-    let corner = CornerRadius::same(CORNER);
+    let corner = CornerRadius::same(ENTRY_CORNER);
     let mut visuals = base;
     visuals.panel_fill = palette.window;
     visuals.window_fill = palette.surface;
     visuals.window_stroke = Stroke::new(1.0, palette.separator);
-    visuals.window_corner_radius = CornerRadius::same(12);
+    visuals.window_corner_radius = CornerRadius::same(SECTION_CORNER);
+    visuals.menu_corner_radius = CornerRadius::same(SECTION_CORNER);
+    visuals.popup_shadow = Shadow {
+        offset: [0, 6],
+        blur: 20,
+        spread: 0,
+        color: Color32::from_black_alpha(40),
+    };
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.control_hover;
     visuals.code.bg_color = palette.control_hover;
@@ -288,12 +338,13 @@ fn visuals(base: Visuals, palette: &Palette) -> Visuals {
     for (state, fill) in [
         (&mut widgets.inactive, palette.control),
         (&mut widgets.hovered, palette.control_hover),
-        (&mut widgets.active, palette.control_hover),
+        (&mut widgets.active, palette.control_pressed),
         (&mut widgets.open, palette.control_hover),
     ] {
-        state.bg_fill = fill;
+        // A checkbox is something to fill in, so it looks like a field.
+        state.bg_fill = palette.surface;
         state.weak_bg_fill = fill;
-        state.bg_stroke = Stroke::new(1.0, palette.separator);
+        state.bg_stroke = Stroke::new(1.0, palette.outline);
         state.fg_stroke = Stroke::new(1.0, palette.text);
         state.corner_radius = corner;
         state.expansion = 0.0;
@@ -304,9 +355,9 @@ fn visuals(base: Visuals, palette: &Palette) -> Visuals {
 fn style_for(context: &egui::Context, theme: Theme, palette: &Palette) {
     let mut style = (*context.style_of(theme)).clone();
     style.visuals = visuals(theme.default_visuals(), palette);
-    // The macOS text styles: Title 1, Body, Subheadline and a callout-sized code face.
+    // The macOS text styles: Large Title, Body, Subheadline and a callout-sized code face.
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(22.0, semibold())),
+        (TextStyle::Heading, FontId::new(26.0, semibold())),
         (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
         (
             TextStyle::Button,
@@ -324,8 +375,7 @@ fn style_for(context: &egui::Context, theme: Theme, palette: &Palette) {
     .into();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(12.0, 5.0);
-    // The default macOS control height.
-    style.spacing.interact_size.y = 28.0;
+    style.spacing.interact_size.y = CONTROL;
     style.animation_time = 0.1;
     context.set_style_of(theme, style);
 }
@@ -333,7 +383,11 @@ fn style_for(context: &egui::Context, theme: Theme, palette: &Palette) {
 /// Installs the fonts and both appearances. The system chooses between them.
 pub fn apply(context: &egui::Context) {
     context.set_fonts(definitions(system_faces(), arabic_faces()));
-    context.options_mut(|options| options.theme_preference = ThemePreference::System);
+    context.options_mut(|options| {
+        options.theme_preference = ThemePreference::System;
+        // A press lasts until it is let go. The default gives up on a slow one after 0.8 s.
+        options.input_options.max_click_duration = f64::INFINITY;
+    });
     style_for(context, Theme::Dark, &DARK);
     style_for(context, Theme::Light, &LIGHT);
 }
@@ -387,6 +441,8 @@ mod tests {
         for (pair, text, background, least) in [
             ("text on control", palette.text, palette.control, 4.5),
             ("text on hover", palette.text, palette.control_hover, 4.5),
+            ("text on press", palette.text, palette.control_pressed, 4.5),
+            ("text on a chosen segment", palette.text, palette.thumb, 4.5),
             (
                 "secondary on control",
                 palette.secondary,
@@ -394,11 +450,30 @@ mod tests {
                 4.5,
             ),
             ("text on selection", palette.text, palette.selection, 4.5),
-            ("primary button", palette.on_accent, palette.accent, 4.5),
+            ("primary", palette.on_accent, palette.accent, 4.5),
             (
-                "destructive button",
+                "primary, hover",
+                palette.on_accent,
+                palette.accent_hover,
+                4.5,
+            ),
+            (
+                "primary, press",
+                palette.on_accent,
+                palette.accent_pressed,
+                4.5,
+            ),
+            ("destructive", palette.on_danger, palette.danger_fill, 4.5),
+            (
+                "destructive, hover",
                 palette.on_danger,
-                palette.danger_fill,
+                palette.danger_hover,
+                4.5,
+            ),
+            (
+                "destructive, press",
+                palette.on_danger,
+                palette.danger_pressed,
                 4.5,
             ),
             // A shape that carries meaning needs 3:1 against what it sits on.
@@ -414,6 +489,8 @@ mod tests {
                 palette.sidebar,
                 3.0,
             ),
+            // The edge of a switch that is off is all that shows where it is.
+            ("switch edge", palette.tertiary, palette.surface, 3.0),
         ] {
             let ratio = contrast(text, background);
             assert!(ratio >= least, "{name}: {pair} is {ratio:.2}:1");

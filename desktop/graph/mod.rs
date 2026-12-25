@@ -196,8 +196,21 @@ impl Graph {
             .is_some_and(|node| self.layout.is_pinned(node))
     }
 
-    /// Draws the graph of `value`, the answer it was last given.
-    pub fn ui(&mut self, ui: &mut Ui, value: &Value) -> Option<Action> {
+    /// How much is in the graph, and how much of the answer is not.
+    pub fn summary(&self, t: &Locale) -> String {
+        let mut summary = vec![
+            t.count(&m::ENTITIES, self.model.entities(), &[]),
+            t.count(&m::RELATIONS, self.model.relations(), &[]),
+        ];
+        let hidden = self.model.hidden_relations + self.model.hidden_entities;
+        if hidden > 0 {
+            summary.push(t.count(&m::GRAPH_HIDDEN, hidden, &[]));
+        }
+        summary.join(" · ")
+    }
+
+    /// Draws the graph of `value`, the answer it was last given, in the height there is.
+    pub fn ui(&mut self, ui: &mut Ui, value: &Value, room: f32) -> Option<Action> {
         let mut action = None;
         let t = i18n::of(ui.ctx());
         if self.language != t.language() {
@@ -231,10 +244,8 @@ impl Graph {
         if self.selected.is_some() && ui.input(|input| input.key_pressed(Key::Escape)) {
             self.selected = None;
         }
-        self.toolbar_ui(ui);
-        ui.add_space(6.0);
         if ui.available_width() >= WIDE {
-            let height = (ui.available_height() - 8.0).max(MIN_CANVAS);
+            let height = room.max(MIN_CANVAS);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let width = ui.available_width() - INSPECTOR - 12.0;
@@ -247,7 +258,7 @@ impl Graph {
                 });
             });
         } else {
-            let height = (ui.available_height() - DETAIL_HEIGHT).max(MIN_CANVAS);
+            let height = (room - DETAIL_HEIGHT).max(MIN_CANVAS);
             self.canvas_ui(ui, vec2(ui.available_width(), height), &looks, &mut action);
             ui.add_space(8.0);
             self.detail_ui(ui, &mut action);
@@ -255,28 +266,23 @@ impl Graph {
         action
     }
 
-    fn toolbar_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let t = i18n::of(ui.ctx());
-            let mut summary = vec![
-                t.count(&m::ENTITIES, self.model.entities(), &[]),
-                t.count(&m::RELATIONS, self.model.relations(), &[]),
-            ];
-            let hidden = self.model.hidden_relations + self.model.hidden_entities;
-            if hidden > 0 {
-                summary.push(t.count(&m::GRAPH_HIDDEN, hidden, &[]));
-            }
-            widgets::row_detail(ui, &summary.join(" · "));
-            ui.with_layout(widgets::from_end(ui.ctx()), |ui| {
-                if widgets::button(ui, t.get(&m::GRAPH_REARRANGE)).clicked() {
-                    self.layout.rearrange();
-                    self.follow = true;
-                }
-                if widgets::button(ui, t.get(&m::GRAPH_FIT)).clicked() {
-                    self.follow = true;
-                }
-            });
-        });
+    /// The commands of the canvas, in its corner, where they take no room from it.
+    fn commands_ui(&mut self, ui: &mut Ui, canvas: Rect) {
+        let corner =
+            Rect::from_min_size(canvas.min, vec2(canvas.width(), 28.0 + 20.0)).shrink(10.0);
+        let builder = UiBuilder::new()
+            .max_rect(corner)
+            .layout(widgets::from_end(ui.ctx()));
+        let mut ui = ui.new_child(builder);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let t = i18n::of(ui.ctx());
+        if widgets::button(&mut ui, t.get(&m::GRAPH_REARRANGE)).clicked() {
+            self.layout.rearrange();
+            self.follow = true;
+        }
+        if widgets::button(&mut ui, t.get(&m::GRAPH_FIT)).clicked() {
+            self.follow = true;
+        }
     }
 
     fn canvas_ui(&mut self, ui: &mut Ui, size: Vec2, looks: &[Look], action: &mut Option<Action>) {
@@ -326,6 +332,11 @@ impl Graph {
         if response.clicked() {
             self.selected = None;
         }
+        if ui.rect_contains_pointer(rect) {
+            // The canvas took the scrolling; the page around it stays where it is.
+            ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+        }
+        self.commands_ui(ui, rect);
     }
 
     fn detail_ui(&self, ui: &mut Ui, action: &mut Option<Action>) {
@@ -494,6 +505,9 @@ fn draw(
         paint(painter, palette, node, row, &looks[i], rect, state);
     }
     // Role names go over the nodes, in the part of the line that shows between them.
+    let mut taken: Vec<Rect> = (0..model.nodes.len())
+        .map(|node| Rect::from_center_size(layout.position(node), looks[node].size))
+        .collect();
     for &at in &named {
         let link = &model.links[at];
         let (a, b) = (link.relation, link.party);
@@ -505,7 +519,10 @@ fn draw(
         if (end - start).length() < text.size().x + 12.0 {
             continue;
         }
-        let back = Rect::from_center_size(start.lerp(end, 0.5), text.size() + vec2(8.0, 2.0));
+        let Some(back) = free_place(start, end, text.size() + vec2(8.0, 2.0), &taken) else {
+            continue;
+        };
+        taken.push(back);
         painter.rect(
             back,
             CornerRadius::same(4),
@@ -515,6 +532,14 @@ fn draw(
         );
         painter.galley(back.min + vec2(4.0, 1.0), text, palette.secondary);
     }
+}
+
+/// Where a name fits on a line without covering anything: in the middle, or else near it.
+fn free_place(start: Pos2, end: Pos2, size: Vec2, taken: &[Rect]) -> Option<Rect> {
+    [0.5, 0.4, 0.6, 0.3, 0.7]
+        .map(|along| Rect::from_center_size(start.lerp(end, along), size))
+        .into_iter()
+        .find(|place| !taken.iter().any(|other| other.intersects(*place)))
 }
 
 #[derive(Clone, Copy)]
@@ -644,6 +669,18 @@ pub(crate) use model::tests::answer as fixture;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_role_name_moves_along_its_line_and_never_covers_a_node() {
+        let (start, end) = (Pos2::new(0.0, 0.0), Pos2::new(200.0, 0.0));
+        let size = vec2(30.0, 12.0);
+        let node = |x: f32| Rect::from_center_size(Pos2::new(x, 0.0), vec2(20.0, 20.0));
+        let place =
+            |taken: &[Rect]| free_place(start, end, size, taken).map(|rect| rect.center().x);
+        assert_eq!(place(&[]), Some(100.0));
+        assert_eq!(place(&[node(110.0)]), Some(80.0));
+        assert_eq!(place(&[node(60.0), node(100.0), node(140.0)]), None);
+    }
 
     #[test]
     fn a_line_leaves_a_box_at_its_edge() {

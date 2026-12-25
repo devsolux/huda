@@ -213,9 +213,9 @@ fn a_change_of_language_keeps_the_screen_and_everything_entered() {
     enter(&mut app, "Question", "What does مشروع أ need?");
     app.desktop.tab = Tab::Clients;
     enter(&mut app, "Search clients", "cur");
-    app.desktop.draft = "{\"label\": \"مشروع\"}".to_owned();
-    app.desktop.operation = "assert_relation".to_owned();
-    app.desktop.confirm_mutation = true;
+    app.desktop.editor.draft = "{\"label\": \"مشروع\"}".to_owned();
+    app.desktop.editor.operation = "assert_relation".to_owned();
+    app.desktop.editor.confirmed = true;
     app.desktop.results.set(Ok(crate::graph::fixture()));
     app.desktop.results.view = results::View::Graph;
     let shown = app.desktop.results.shown();
@@ -243,9 +243,9 @@ fn a_change_of_language_keeps_the_screen_and_everything_entered() {
             .filter_map(|node| node.value())
             .collect();
         assert!(values.contains(&"cur"), "{values:?}");
-        assert_eq!(app.desktop.draft, "{\"label\": \"مشروع\"}");
-        assert_eq!(app.desktop.operation, "assert_relation");
-        assert!(app.desktop.confirm_mutation);
+        assert_eq!(app.desktop.editor.draft, "{\"label\": \"مشروع\"}");
+        assert_eq!(app.desktop.editor.operation, "assert_relation");
+        assert!(app.desktop.editor.confirmed);
         assert_eq!(app.desktop.results.view, results::View::Graph);
         assert_eq!(app.desktop.results.shown(), shown);
     }
@@ -481,4 +481,148 @@ fn automatic_follows_the_system_while_huda_runs_and_a_choice_does_not() {
     assert_eq!(look(&mut app), "fr", "a choice stays");
     choose(&mut app, None);
     assert_eq!(look(&mut app), "tr");
+}
+
+fn command(key: Key) -> Vec<Event> {
+    [true, false]
+        .map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        })
+        .to_vec()
+}
+
+fn bounds_of(update: &TreeUpdate, name: &str) -> egui::accesskit::Rect {
+    let found = nodes(update)
+        .into_iter()
+        .find(|node| operable(node.role()) && words(node) == name);
+    found
+        .and_then(Node::bounds)
+        .unwrap_or_else(|| panic!("no control called {name:?}"))
+}
+
+/// The smallest window is too low for Settings, so the area scrolls, and it follows the keyboard.
+#[test]
+fn a_keyboard_reaches_what_a_low_window_cannot_show_at_once() {
+    let mut app = App::new();
+    app.desktop.tab = Tab::Settings;
+    let update = settled(&mut app, NARROW);
+    let last = "Quit Huda and Core";
+    let height = f64::from(NARROW.y);
+    assert!(bounds_of(&update, last).y0 > height, "it starts below");
+    for _ in 0..40 {
+        for pressed in [true, false] {
+            let event = Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            app.frame(window(NARROW, vec![event]));
+        }
+        let update = app.frame(window(NARROW, Vec::new()));
+        if focused(&update).is_some_and(|node| words(node) == last) {
+            // The area glides there, so give it the time that takes.
+            let start = app.context.input(|input| input.time);
+            for step in 1..=20 {
+                let mut input = window(NARROW, Vec::new());
+                input.time = Some(start + f64::from(step) * 0.1);
+                app.frame(input);
+            }
+            let bounds = bounds_of(&app.frame(window(NARROW, Vec::new())), last);
+            assert!(
+                bounds.y0 >= 0.0 && bounds.y1 <= height,
+                "it is in sight: {bounds:?}"
+            );
+            return;
+        }
+    }
+    panic!("the last control cannot be reached with a keyboard");
+}
+
+#[test]
+fn the_sidebar_collapses_to_icons_and_keeps_every_name() {
+    let mut app = App::new();
+    let width = |app: &mut App| {
+        let update = settled(app, WIDE);
+        let areas = Tab::ORDER.map(|tab| bounds_of(&update, tab.title().english[0]));
+        areas[0].x1 - areas[0].x0
+    };
+    let wide = width(&mut app);
+    let context = app.context.clone();
+    app.desktop.toggle_sidebar(&context);
+    assert!(width(&mut app) < wide / 2.0);
+    bounds_of(&settled(&mut app, WIDE), "Expand Sidebar");
+    app.desktop.toggle_sidebar(&context);
+    assert_eq!(width(&mut app), wide);
+    // A narrow window has no room for names, so it does not offer them.
+    let update = settled(&mut app, NARROW);
+    let offered = |name: &str| nodes(&update).iter().any(|node| words(node) == name);
+    assert!(!offered("Collapse Sidebar") && !offered("Expand Sidebar"));
+}
+
+#[test]
+fn a_question_is_asked_with_command_return_and_never_empty() {
+    let mut app = App::new();
+    app.desktop.tab = Tab::Ask;
+    settled(&mut app, WIDE);
+    app.frame(window(WIDE, command(Key::Enter)));
+    assert!(app.desktop.results.is_empty(), "there is no question yet");
+    app.desktop.question = "What needs Library B?".to_owned();
+    app.frame(window(WIDE, command(Key::Enter)));
+    // This profile is not set up, so the request stops here, and says why.
+    assert!(app.desktop.pending.is_none());
+    assert!(app.desktop.results.shown().contains("not set up"));
+    assert_eq!(app.desktop.question, "What needs Library B?");
+}
+
+#[test]
+fn each_area_runs_its_own_operations_and_authorizes_them_alone() {
+    for name in SOURCE_OPERATIONS.iter().chain(&INTEGRATION_OPERATIONS) {
+        let mut all = huda::api::contracts::OPERATIONS.iter();
+        assert!(all.any(|operation| operation.name == *name), "{name}");
+    }
+    let mut app = App::new();
+    for tab in [Tab::Editor, Tab::Sources, Tab::Integrations] {
+        app.desktop.tab = tab;
+        let (form, offered) = app.desktop.form();
+        assert!(
+            !form.writes(),
+            "{tab:?} starts with an operation that only reads"
+        );
+        assert!(offered.iter().any(|(name, _)| *name == form.operation));
+    }
+    app.desktop.sources.operation = "admit_source".to_owned();
+    app.desktop.sources.confirmed = true;
+    assert!(!app.desktop.editor.confirmed && !app.desktop.integrations.confirmed);
+    app.desktop.withdraw_authorizations();
+    assert!(!app.desktop.sources.confirmed);
+}
+
+/// A Mac button waits for as long as it is held. Someone who presses slowly still presses it.
+#[test]
+fn a_slow_press_is_still_a_press() {
+    let mut app = App::new();
+    let update = settled(&mut app, WIDE);
+    let scale = f64::from(app.context.pixels_per_point());
+    let bounds = bounds_of(&update, "Ask Huda");
+    let center = |low: f64, high: f64| ((low + high) / 2.0 / scale) as f32;
+    let pos = egui::pos2(center(bounds.x0, bounds.x1), center(bounds.y0, bounds.y1));
+    let start = app.context.input(|input| input.time);
+    for (after, pressed) in [(0.1, true), (5.0, false)] {
+        let button = Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut input = window(WIDE, vec![Event::PointerMoved(pos), button]);
+        input.time = Some(start + after);
+        app.frame(input);
+    }
+    assert_eq!(app.desktop.tab, Tab::Ask);
 }

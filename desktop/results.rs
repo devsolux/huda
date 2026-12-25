@@ -192,10 +192,9 @@ fn party_chip(ui: &mut Ui, role: &str, name: &str) {
     let palette = theme::palette(ui.ctx());
     let name = i18n::of(ui.ctx()).content(name).into_owned();
     Frame::new()
-        .fill(palette.window)
-        .stroke(Stroke::new(1.0, palette.separator))
+        .fill(palette.control)
         .corner_radius(CornerRadius::same(theme::CORNER))
-        .inner_margin(Margin::symmetric(8, 4))
+        .inner_margin(Margin::symmetric(10, 5))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.set_max_width(260.0);
@@ -215,7 +214,7 @@ fn party_chip(ui: &mut Ui, role: &str, name: &str) {
 /// relation has a broken bar, so that shape says it as well as the words.
 fn crossbar(ui: &mut Ui, negated: bool) {
     let palette = theme::palette(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(26.0, 38.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 40.0), Sense::hover());
     let y = rect.center().y;
     let stroke = Stroke::new(3.0, palette.crossbar);
     if negated {
@@ -247,10 +246,7 @@ pub(crate) fn relation_ui(ui: &mut Ui, row: &RelationRow) {
     widgets::row_with_trailing(
         ui,
         |ui| {
-            let title = widgets::label(
-                ui,
-                RichText::new(row.title(&t)).font(egui::FontId::new(13.0, theme::medium())),
-            );
+            let title = widgets::label(ui, RichText::new(row.title(&t)).font(theme::headline()));
             let spoken = spoken_title(&t, row);
             title
                 .ctx
@@ -265,9 +261,9 @@ pub(crate) fn relation_ui(ui: &mut Ui, row: &RelationRow) {
         },
         |ui| widgets::status(ui, row.tone, t.known(&row.status)),
     );
-    ui.add_space(4.0);
+    ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
         for (index, party) in row.parties.iter().enumerate() {
             if index > 0 {
                 crossbar(ui, row.negated);
@@ -275,7 +271,7 @@ pub(crate) fn relation_ui(ui: &mut Ui, row: &RelationRow) {
             party_chip(ui, row.role(&t, party), &party.name);
         }
     });
-    ui.add_space(2.0);
+    ui.add_space(3.0);
     widgets::row_detail(ui, &relation_detail(&t, row));
 }
 
@@ -288,11 +284,11 @@ fn outline(ui: &mut Ui, key: &str, value: &Value, depth: usize) {
     let palette = theme::palette(ui.ctx());
     let t = i18n::of(ui.ctx());
     let children: Vec<(String, &Value)> = match value {
-        Value::Object(map) => map
+        Value::Object(map) if !map.is_empty() => map
             .iter()
             .map(|(key, value)| (key.clone(), value))
             .collect(),
-        Value::Array(items) => items
+        Value::Array(items) if !items.is_empty() => items
             .iter()
             .enumerate()
             .map(|(index, value)| (index.to_string(), value))
@@ -385,18 +381,23 @@ pub struct Results {
 }
 
 impl Results {
-    pub fn new(message: Text) -> Self {
+    pub fn new() -> Self {
         Self {
             value: None,
             json: String::new(),
             error: None,
-            message: Some(message),
+            message: None,
             caution: false,
             view: View::Readable,
             graph: Graph::default(),
             answers: 0,
             scroll_to: None,
         }
+    }
+
+    /// Nothing was asked yet, and there is nothing to say.
+    pub fn is_empty(&self) -> bool {
+        self.value.is_none() && self.error.is_none() && self.message.is_none()
     }
 
     /// A short statement from the app itself, which is not an answer from the Core.
@@ -486,12 +487,11 @@ impl Results {
             });
             return;
         }
-        let title = t.count(&m::RELATIONS, rows.len(), &[]);
-        widgets::section(ui, Some(&title), |section| {
+        widgets::section(ui, None, |section| {
             for row in rows.iter().take(MAX_ROWS) {
                 section.row(|ui| {
                     relation_ui(ui, row);
-                    let rect = ui.min_rect().expand(4.0);
+                    let rect = ui.min_rect().expand(6.0);
                     if selected == Some(row.id.as_str()) {
                         let palette = theme::palette(ui.ctx());
                         ui.painter().rect_stroke(
@@ -521,7 +521,7 @@ impl Results {
         let t = i18n::of(ui.ctx());
         if let Some(mut answer) = value["answer"].as_str() {
             let title = t.get(&m::RESULT_ANSWER);
-            widgets::section(ui, Some(title), |section| {
+            widgets::section(ui, None, |section| {
                 section.row(|ui| {
                     if !t.is_rtl() && !i18n::has_rtl(answer) {
                         ui.add(egui::Label::new(answer).selectable(true));
@@ -542,8 +542,51 @@ impl Results {
         }
     }
 
+    /// What the answer is, the ways to look at it, and its exact text to take along.
+    fn header_ui(&mut self, ui: &mut Ui, relations: Option<usize>, view: View) {
+        let t = i18n::of(ui.ctx());
+        let answered = self
+            .value
+            .as_ref()
+            .is_some_and(|value| value["answer"].is_string());
+        let title = match relations {
+            Some(_) if view == View::Graph => self.graph.summary(&t),
+            Some(count) => t.count(&m::RELATIONS, count, &[]),
+            None if answered => t.get(&m::RESULT_ANSWER).to_owned(),
+            None => t.get(&m::RESULT_OUTLINE).to_owned(),
+        };
+        let readable = if relations.is_some() {
+            &m::RESULT_LIST
+        } else {
+            &m::RESULT_READABLE
+        };
+        let views = [
+            (View::Readable, t.get(readable)),
+            (View::Graph, t.get(&m::RESULT_GRAPH)),
+            (View::Json, "JSON"),
+        ];
+        let offered: Vec<_> = views
+            .into_iter()
+            .filter(|(option, _)| *option != View::Graph || relations.is_some())
+            .collect();
+        widgets::row_with_trailing(
+            ui,
+            |ui| widgets::section_title(ui, &title),
+            |ui| {
+                let mut chosen = view;
+                if widgets::segmented(ui, &mut chosen, &offered) {
+                    self.view = chosen;
+                }
+                if widgets::button(ui, t.get(&m::RESULT_COPY)).clicked() {
+                    ui.ctx().copy_text(self.json.clone());
+                }
+            },
+        );
+        ui.add_space(2.0);
+    }
+
     /// Draws the answer. Answers an expansion the graph asks for, which only the app can send.
-    pub fn ui(&mut self, ui: &mut Ui) -> Option<Expand> {
+    pub fn ui(&mut self, ui: &mut Ui, sight: widgets::Sight) -> Option<Expand> {
         let t = i18n::of(ui.ctx());
         if let Some(error) = &self.error {
             widgets::notice(ui, Tone::Problem, &t.error(error));
@@ -556,42 +599,17 @@ impl Results {
             };
             widgets::notice(ui, tone, &t.say(message));
         }
-        let Some(value) = &self.value else {
-            return None;
-        };
-        let rows = relation_rows(value);
+        let rows = relation_rows(self.value.as_ref()?);
         // The graph is offered for relations only; for other answers a choice of it reads them.
         let view = match self.view {
             View::Graph if rows.is_none() => View::Readable,
             view => view,
         };
-        ui.horizontal(|ui| {
-            let readable = if rows.is_some() {
-                &m::RESULT_LIST
-            } else {
-                &m::RESULT_READABLE
-            };
-            let views = [
-                (View::Readable, t.get(readable)),
-                (View::Graph, t.get(&m::RESULT_GRAPH)),
-                (View::Json, "JSON"),
-            ];
-            for (option, name) in views {
-                if option == View::Graph && rows.is_none() {
-                    continue;
-                }
-                if widgets::choice(ui, self.view == option, name).clicked() {
-                    self.view = option;
-                }
-            }
-            if widgets::button(ui, t.get(&m::RESULT_COPY)).clicked() {
-                ui.ctx().copy_text(self.json.clone());
-            }
-        });
-        ui.add_space(4.0);
+        self.header_ui(ui, rows.as_ref().map(Vec::len), view);
+        let value = self.value.as_ref()?;
         if view == View::Graph {
             let as_of = value["snapshot_tick"].as_u64();
-            return match self.graph.ui(ui, value)? {
+            return match self.graph.ui(ui, value, sight.left(ui))? {
                 graph::Action::Expand(entity_id) => Some(Expand { entity_id, as_of }),
                 graph::Action::ShowInList(relation) => {
                     self.view = View::Readable;
@@ -600,45 +618,58 @@ impl Results {
                 }
             };
         }
-        let selected = self.graph.selected_relation().map(str::to_owned);
-        if view == View::Json && self.answers > 1 {
-            // A tick is an identifier, so it keeps its digits.
-            let combined = match value["snapshot_tick"].as_u64() {
-                Some(tick) => t.count(
-                    &m::RESULT_COMBINED_AT,
-                    self.answers,
-                    &[("tick", &tick.to_string())],
-                ),
-                None => t.count(&m::RESULT_COMBINED, self.answers, &[]),
-            };
-            widgets::notice(ui, Tone::Quiet, &combined);
-        }
-        egui::ScrollArea::both()
-            .id_salt("result")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                widgets::beside_scrollbar(ui, |ui| {
-                    if view == View::Json {
-                        let mut json = self.json.as_str();
-                        let id = ui.make_persistent_id("json");
-                        let text = bidi::field(ui, id, &mut json, bidi::Kind::Code, |field| {
-                            field.desired_width(f32::INFINITY)
-                        });
-                        widgets::labelled(&text, t.get(&m::RESULT_JSON));
-                    } else if let Some(rows) = &rows {
-                        let selected = selected.as_deref();
-                        Self::relations_ui(ui, value, rows, selected, &mut self.scroll_to);
-                    } else {
-                        Self::answer_ui(ui, value);
-                        // Field names are code, which reads from the left in every language.
-                        let from_left = egui::Layout::top_down(egui::Align::Min);
-                        ui.with_layout(from_left, |ui| {
-                            outline(ui, t.get(&m::RESULT_OUTLINE), value, 0);
-                        });
-                    }
-                });
+        if view == View::Json {
+            if self.answers > 1 {
+                // A tick is an identifier, so it keeps its digits.
+                let combined = match value["snapshot_tick"].as_u64() {
+                    Some(tick) => t.count(
+                        &m::RESULT_COMBINED_AT,
+                        self.answers,
+                        &[("tick", &tick.to_string())],
+                    ),
+                    None => t.count(&m::RESULT_COMBINED, self.answers, &[]),
+                };
+                widgets::notice(ui, Tone::Quiet, &combined);
+            }
+            let mut json = self.json.as_str();
+            let id = ui.make_persistent_id("json");
+            let frame = widgets::field_frame(ui, id).inner_margin(Margin::same(12));
+            let text = bidi::field(ui, id, &mut json, bidi::Kind::Code, |field| {
+                field.desired_width(f32::INFINITY).frame(frame)
             });
+            widgets::labelled(&text, t.get(&m::RESULT_JSON));
+            widgets::shaped(&text, text.rect, theme::CORNER);
+        } else if let Some(rows) = &rows {
+            let selected = self.graph.selected_relation().map(str::to_owned);
+            Self::relations_ui(ui, value, rows, selected.as_deref(), &mut self.scroll_to);
+        } else {
+            Self::answer_ui(ui, value);
+            Self::fields_ui(ui, value);
+        }
         None
+    }
+
+    /// Every field of an answer but the words of the answer itself, which are above it.
+    fn fields_ui(ui: &mut Ui, value: &Value) {
+        let t = i18n::of(ui.ctx());
+        let palette = theme::palette(ui.ctx());
+        let card = widgets::card(palette).inner_margin(Margin::symmetric(14, 10));
+        card.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().interact_size.y = 20.0;
+            // Field names are code, which reads from the left in every language.
+            let from_left = egui::Layout::top_down(egui::Align::Min);
+            ui.with_layout(from_left, |ui| match value.as_object() {
+                Some(fields) => {
+                    let said = value["answer"].is_string();
+                    let fields = fields.iter().filter(|(key, _)| !said || *key != "answer");
+                    for (key, value) in fields.take(MAX_ROWS) {
+                        outline(ui, key, value, 1);
+                    }
+                }
+                None => outline(ui, t.get(&m::RESULT_OUTLINE), value, 0),
+            });
+        });
     }
 }
 
@@ -801,7 +832,7 @@ mod tests {
 
     #[test]
     fn a_failure_replaces_the_last_answer() {
-        let mut results = Results::new(Text::Verbatim(String::new()));
+        let mut results = Results::new();
         results.set(Ok(json!({"a": 1})));
         assert!(results.value.is_some());
         results.set(Err(Error::new("AUTH_REQUIRED", "Unlock it")));
@@ -811,7 +842,7 @@ mod tests {
 
     #[test]
     fn an_expansion_adds_what_is_new_and_keeps_its_snapshot() {
-        let mut results = Results::new(Text::Verbatim(String::new()));
+        let mut results = Results::new();
         let base = crate::graph::fixture();
         results.set(Ok(base.clone()));
         let mut extra = json!({
@@ -862,7 +893,9 @@ mod tests {
             ..Default::default()
         };
         let mut asked = None;
-        let mut output = context.run_ui(input, |ui| asked = results.ui(ui));
+        let mut output = context.run_ui(input, |ui| {
+            asked = widgets::page(ui, "result", |ui, sight| results.ui(ui, sight));
+        });
         output.textures_delta.clear();
         (asked, output.platform_output.accesskit_update)
     }
@@ -902,7 +935,7 @@ mod tests {
         let context = egui::Context::default();
         crate::theme::apply(&context);
         context.enable_accesskit();
-        let mut results = Results::new(Text::Verbatim(String::new()));
+        let mut results = Results::new();
         results.set(Ok(crate::graph::fixture()));
         results.view = View::Graph;
         let mut tree = None;
@@ -957,11 +990,11 @@ mod tests {
             json!([1, {"deep": true}]),
         ] {
             for view in [View::Readable, View::Graph, View::Json] {
-                let mut results = Results::new(Text::Verbatim(String::new()));
+                let mut results = Results::new();
                 results.set(Ok(value.clone()));
                 results.view = view;
                 let mut output = context.run_ui(egui::RawInput::default(), |ui| {
-                    results.ui(ui);
+                    widgets::page(ui, "result", |ui, sight| results.ui(ui, sight));
                 });
                 output.textures_delta.clear();
                 assert!(!output.shapes.is_empty());

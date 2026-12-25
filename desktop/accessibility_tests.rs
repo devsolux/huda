@@ -345,6 +345,41 @@ fn the_graph_is_named_controls_in_the_order_of_the_model() {
 }
 
 #[test]
+fn one_view_of_an_answer_is_chosen_and_says_so() {
+    let mut app = App::new();
+    app.desktop.results.set(Ok(crate::graph::fixture()));
+    for (view, chosen) in [
+        (results::View::Readable, "List"),
+        (results::View::Graph, "Graph"),
+        (results::View::Json, "JSON"),
+    ] {
+        app.desktop.results.view = view;
+        let tree = app.area(Tab::Space);
+        for name in ["List", "Graph", "JSON"] {
+            let expected = if name == chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            };
+            assert_eq!(tree[position(&tree, name)].toggled, Some(expected));
+        }
+    }
+}
+
+#[test]
+fn an_area_with_no_answer_says_what_belongs_there_and_makes_way_for_one() {
+    let mut app = App::new();
+    let profile = app.desktop.client.profile.clone();
+    let empty = "Your relations appear here";
+    let says = |tree: &[Spoken]| tree.iter().any(|node| node.name == empty);
+    assert!(!says(&app.area(Tab::Space)), "setup comes first");
+    drop(huda::storage::Store::open(profile).unwrap());
+    assert!(says(&app.area(Tab::Space)));
+    app.desktop.results.set(Ok(crate::graph::fixture()));
+    assert!(!says(&app.area(Tab::Space)));
+}
+
+#[test]
 fn settings_say_what_huda_is_under_its_one_name() {
     let mut app = App::new();
     let tree = app.area(Tab::Settings);
