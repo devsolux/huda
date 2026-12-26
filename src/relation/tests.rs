@@ -1009,24 +1009,28 @@ fn provider_consent_stored_by_another_version_survives_an_upgrade() {
             },
         )
         .unwrap();
-    // The row an earlier release wrote names that release's version.
-    let changed = store
-        .conn
-        .execute(
-            "UPDATE knowledge_provider_policies SET policy_json=replace(policy_json,?1,'Huda/0.9.0 ') WHERE provider_id='wikidata'",
-            [format!("Huda/{} ", crate::VERSION)],
-        )
-        .unwrap();
-    assert_eq!(changed, 1);
-    let status = store.provider_status(&caller).unwrap();
-    let wikidata = &status["providers"][0];
-    assert_eq!(wikidata["provider_id"], "wikidata");
-    assert_eq!(wikidata["configured"], true);
-    assert_eq!(wikidata["may_fetch"], true);
-    assert_eq!(
-        wikidata["policy"]["user_agent"],
-        format!("Huda/{} (ops@example.invalid)", crate::VERSION)
-    );
+    // The row another release wrote names that release's version, which can also be a higher one.
+    let mut stored = crate::VERSION;
+    for other in ["0.9.0", "9.8.7"] {
+        let changed = store
+            .conn
+            .execute(
+                "UPDATE knowledge_provider_policies SET policy_json=replace(policy_json,?1,?2) WHERE provider_id='wikidata'",
+                [format!("Huda/{stored} "), format!("Huda/{other} ")],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+        stored = other;
+        let status = store.provider_status(&caller).unwrap();
+        let wikidata = &status["providers"][0];
+        assert_eq!(wikidata["provider_id"], "wikidata");
+        assert_eq!(wikidata["configured"], true);
+        assert_eq!(wikidata["may_fetch"], true);
+        assert_eq!(
+            wikidata["policy"]["user_agent"],
+            format!("Huda/{} (ops@example.invalid)", crate::VERSION)
+        );
+    }
 }
 
 #[test]
