@@ -140,6 +140,7 @@ macOS, Windows or GitHub's identity token.
 
 If a run fails because of a service, start only the failed jobs again. If the code has to change, use
 the next higher version. A tag is never moved or used again, and a published release is never changed.
+The only exception is the [new start at 1.0.0](#new-start-at-100).
 
 ### Dry run
 
@@ -151,6 +152,28 @@ cache that a tag's run reads. It uses GitHub minutes, so start it only when it i
 
 Mark its release as a prerelease and publish a higher version. SoluxHub never goes back to an older
 one.
+
+### New start at 1.0.0
+
+Huda's version numbers start again at 1.0.0. For this, once, the older releases, 1.0.0 to 1.4.0, and
+their tags are removed from GitHub, and their numbers are free again. From the new release 1.0.0 on,
+the rules above apply without exception.
+
+- Only if the first run for `v1.0.0` fails before anything is published, and the code has to change, may
+  this tag be deleted and set again, after the owner's yes.
+- SoluxHub never replaces an app with the same or a lower version. On a Mac, an older copy, for example
+  1.4.0 or the old 1.0.0, is therefore offered no update. On Linux and Windows SoluxHub does not know
+  the old copy and offers Huda as new.
+- So people remove the old Huda once and then install 1.0.0. First they quit it and the AI clients that
+  use it, and wait five minutes until its Core has ended: a Core and a desktop of different versions
+  refuse each other. Then, on a Mac, they move `Huda.app` to the Trash. On Windows they uninstall it, or
+  delete the folder of the portable version. On Linux they run `sudo apt remove huda`.
+- Their knowledge stays. The profile was always outside the app (`~/.devsolux/huda`, before that
+  `~/Library/Application Support/Huda`, `%LOCALAPPDATA%\Huda` or `~/.local/share/huda`), and no
+  uninstaller of an old version deletes it. Every version has the same database format, and Huda
+  compares no stored version number with its own.
+- Sigstore's public log cannot be deleted. The files of the old releases that have a bundle, 1.1.0 to
+  1.4.0, keep a valid proof for this repository and their old tag. This is accepted.
 
 ## What the workflow does
 
@@ -216,16 +239,22 @@ With cosign 3, for a file of version 1.2.3:
 cosign verify-blob --bundle FILE.sigstore.json --certificate-identity "https://github.com/devsolux/huda/.github/workflows/release.yml@refs/tags/v1.2.3" --certificate-oidc-issuer https://token.actions.githubusercontent.com FILE
 ```
 
-Up to `v1.3.0` the workflow was called `desktop.yml`. `v1.0.0` has only `SHA256SUMS`. The bundle
-proves which workflow run built the file. It is no operating-system signature.
+The bundle proves which workflow run built the file. It is no operating-system signature.
 
 Sigstore's log is public. It shows the names of the repository, the workflow and the tag of every
 signature, and would do so for a private repository as well.
 
 ## SoluxHub
 
-SoluxHub, the DevSolux launcher, installs and updates Huda on macOS, Linux and Windows from these
-releases. Huda has no updater, looks for no new version and contains no code that talks to SoluxHub.
+Only SoluxHub, the DevSolux launcher, installs and updates Huda on macOS, Linux and Windows. It gets
+versions and downloads from DevSolux Studio, which reads this repository's releases and redirects each
+download to the file on GitHub. Studio stores no file and proves nothing: SoluxHub checks the Sigstore
+bundle itself, so a wrong link cannot install another app.
+
+The files can also be downloaded by hand. SoluxHub is not publicly available yet, so texts for people
+name this way first.
+
+Huda has no updater, looks for no new version and contains no code that talks to SoluxHub or Studio.
 What has to stay as it is:
 
 - The file names, the app ID, the name `Huda.app`, the Windows folder and the repository's name and

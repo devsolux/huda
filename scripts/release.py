@@ -206,9 +206,11 @@ def release_notes(changes: str, version: str, macos: str, windows: str, reposito
     return "\n".join([
         changes, "",
         "## Install and update", "",
-        "SoluxHub installs and updates Huda on macOS, Linux and Windows. Without SoluxHub, download the "
-        "new version here and install it over the old one. Your knowledge and settings stay. Quit Huda "
-        "first with \"Quit Huda and Core\", and quit the AI clients that use it.", "",
+        "Download the `.dmg`, `.exe` or `.AppImage` for your computer below. To update, install it over the "
+        "version you have, or replace the AppImage, unless the notes above say otherwise. Your knowledge and "
+        "settings stay. Quit Huda first with \"Quit Huda and Core\", and quit the AI clients that use it.", "",
+        "SoluxHub, the DevSolux launcher, installs and updates Huda on macOS, Linux and Windows. It is not "
+        "publicly available yet. Huda itself never looks for a new version.", "",
         "The first start of a downloaded copy:", "", *first_start, "",
         "## Signatures", "",
         f"- **macOS**: {SIGNATURES[macos]}",

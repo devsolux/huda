@@ -88,9 +88,9 @@ evaluating it.
 - Native installation, login registration, tray, secret-store and upgrade testing is incomplete.
   So far, only an isolated desktop launch smoke test on Apple Silicon has been run.
 - The Windows named-pipe access controls are implemented but not yet natively qualified.
-- No release so far is Developer ID–signed, notarized or Authenticode-signed, so Gatekeeper and
-  SmartScreen warn on first launch. The release workflow adds these signatures once its
-  `signing` environment holds the credentials ([signing](docs/release.md#signing)).
+- Releases are Developer ID–signed, notarized and Authenticode-signed only once the release workflow's
+  `signing` environment holds the credentials ([signing](docs/release.md#signing)). Until then
+  Gatekeeper and SmartScreen warn on first launch.
 - Huda contains no updater ([updates](#updates)).
 - MCP over HTTP, some API routes and the remote, macOS and Windows Bridge backends are incomplete.
 - Huda speaks only MCP `2026-07-28`, and Claude Code 2.1.282 still opens with `initialize`, which
@@ -108,19 +108,14 @@ and in [open decisions](docs/open-decisions.md).
 | | `Huda-1.2.3-macos-aarch64.app.tar.gz` | SoluxHub |
 | macOS 13 or newer, Intel | `Huda-1.2.3-macos-x86_64.dmg` | Download |
 | | `Huda-1.2.3-macos-x86_64.app.tar.gz` | SoluxHub |
-| Windows, x64 | `Huda-1.2.3-windows-x64.exe` (installer) | SoluxHub and download |
-| Windows, arm64 | `Huda-1.2.3-windows-arm64.exe` (installer) | SoluxHub and download |
-| Linux with glibc 2.39 or newer, x86_64 | `Huda-1.2.3-linux-x86_64.AppImage` | SoluxHub and download |
-| Linux with glibc 2.39 or newer, aarch64 | `Huda-1.2.3-linux-aarch64.AppImage` | SoluxHub and download |
-
-Releases up to 1.4.0 have other names, a `.deb` and a portable `.zip`, and no file for Linux aarch64
-or Windows arm64. SoluxHub installs only later ones.
+| Windows, x64 | `Huda-1.2.3-windows-x64.exe` (installer) | Download and SoluxHub |
+| Windows, arm64 | `Huda-1.2.3-windows-arm64.exe` (installer) | Download and SoluxHub |
+| Linux with glibc 2.39 or newer, x86_64 | `Huda-1.2.3-linux-x86_64.AppImage` | Download and SoluxHub |
+| Linux with glibc 2.39 or newer, aarch64 | `Huda-1.2.3-linux-aarch64.AppImage` | Download and SoluxHub |
 
 ## Installation
 
-SoluxHub, the DevSolux launcher, installs Huda and keeps it up to date on macOS, Linux and Windows.
-
-Without it, download the file for your platform from
+Download the file for your platform from
 [GitHub Releases](https://github.com/devsolux/huda/releases/latest):
 
 - **macOS**: open the `.dmg` and move `Huda.app` to Applications before you enable launch at login.
@@ -128,7 +123,11 @@ Without it, download the file for your platform from
 - **Linux**: make the AppImage executable and start it. It needs no libfuse2.
 
 The release notes say how each file is signed and, where the system warns about a download, how to
-open it for the first time.
+open it for the first time. If you have a Huda from before the version numbers started again at 1.0.0,
+[remove it first](docs/release.md#new-start-at-100). Your profile stays.
+
+SoluxHub, the DevSolux launcher, installs and updates Huda on macOS, Linux and Windows. It is not
+publicly available yet.
 
 ### Checking a download
 
@@ -140,17 +139,16 @@ cosign verify-blob --bundle "$FILE.sigstore.json" --certificate-identity "https:
 ```
 
 A valid bundle proves which workflow run built the file. It is not an operating-system signature.
-Up to `v1.3.0` the workflow file in that identity is `desktop.yml`, and `v1.0.0` has only
-`SHA256SUMS`. To compare a file with that list, use `sha256sum --check --ignore-missing SHA256SUMS`
-on Linux, `shasum -a 256 --check --ignore-missing SHA256SUMS` on macOS, and
+To compare a file with `SHA256SUMS`, use `sha256sum --check --ignore-missing SHA256SUMS` on Linux,
+`shasum -a 256 --check --ignore-missing SHA256SUMS` on macOS, and
 `Get-FileHash -Algorithm SHA256 <file>` in PowerShell.
 
 ### Updates
 
-SoluxHub updates Huda after checking the signature of the new version. Without it, download the new
-version and install it over the old one; on Linux, replace the AppImage. Huda itself never looks for a
-new version. Before an update, choose **Quit Huda and Core** in Settings or in the tray menu, and quit
-the AI clients that use Huda. Your profile stays where it is.
+Download the new version and install it over the old one; on Linux, replace the AppImage. Before that,
+choose **Quit Huda and Core** in Settings or in the tray menu, and quit the AI clients that use Huda.
+Your profile stays where it is. Huda itself never looks for a new version: only SoluxHub does, and it
+checks the signature of each file before it updates Huda.
 
 ## Quick start
 

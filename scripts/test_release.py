@@ -297,6 +297,16 @@ class RepositoryTests(Sandbox):
         for expected in ("- News.", "SoluxHub", "ad-hoc signature", "Open Anyway", "Run anyway", "cosign verify-blob",
                          f"devsolux/huda/.github/workflows/release.yml@refs/tags/v{NEXT}"):
             self.assertIn(expected, notes)
+        # People outside cannot get SoluxHub yet, and its repository is private.
+        self.assertLess(notes.index("Download the `.dmg`"), notes.index("SoluxHub"))
+        self.assertNotIn("devsolux/soluxhub", notes.lower())
+
+    def test_the_first_release_is_prepared_while_there_is_no_other(self):
+        self.assertEqual(self.git("tag", "--list"), "")
+        for event, ref in (("push", f"v{NEXT}"), ("workflow_dispatch", "main")):
+            printed, output, _ = self.prepare(event, ref, published=())
+            self.assertIn(f"version={NEXT}\n", output)
+            self.assertNotIn("not higher", printed)
 
     def test_a_bad_tag_stops_before_anything_is_built(self):
         cases = [
@@ -924,6 +934,12 @@ class ShellStepTests(Sandbox):
         self.assertEqual(sorted(asset["name"] for asset in new["assets"]), release_files.release_names(NEXT))
         self.assertEqual([call[1:4] for call in self.calls() if "PATCH" in call],
                          [["api", "--method", "PATCH"]])
+
+    def test_the_first_release_is_published_while_there_is_no_other(self):
+        result, releases = self.publish([])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([(one["tag_name"], one["draft"], one["latest"]) for one in releases],
+                         [(self.TAG, False, "true")])
 
     def test_nothing_is_published_when_something_is_wrong(self):
         same = {**self.OLD, "id": 5, "tag_name": self.TAG}

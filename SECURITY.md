@@ -8,9 +8,11 @@ controls that exist in source and the qualification work that remains open.
 
 | Version | Status |
 |---|---|
-| 1.4.x | Source candidate; security fixes land on `main` |
-| 1.0.x – 1.3.x | Superseded by 1.4.x; upgrade instead of expecting separate fixes |
-| < 1.0 | Unsupported |
+| The newest release | Source candidate; security fixes land on `main` |
+| Every older one | Superseded; upgrade instead of expecting separate fixes |
+
+The version numbers started again at 1.0.0. A copy from before that is older, also when its number is
+higher ([new start](docs/release.md#new-start-at-100)).
 
 ## Reporting a vulnerability
 
