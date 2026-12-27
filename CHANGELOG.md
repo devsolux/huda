@@ -1,9 +1,18 @@
 # Changelog
 
-## 1.0.0 — 2026-12-26
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-26
 
 Huda is a private knowledge space on your own computer. It keeps what you know as facts that are
 linked with each other, and it works offline.
+
+Huda has not been qualified for security. Try it first with data that you can do without.
+
+### Added
 
 - **Linked facts.** A relation joins any number of parties, each in its role. It can be negated,
   planned, conditional or limited to a time, and it can name its evidence. Nothing is silently
@@ -22,8 +31,6 @@ linked with each other, and it works offline.
   every package, and a local REST interface can be switched on. Huda speaks only MCP `2026-07-28`, so a
   client that still opens a connection the older way cannot use it yet.
 - **macOS 13 or newer, Windows and Linux** with glibc 2.39 or newer, each for Intel or AMD and for ARM.
-
-Huda has not been qualified for security. Try it first with data that you can do without.
 
 ### If you already have an older Huda
 

@@ -151,7 +151,8 @@ class RepositoryTests(Sandbox):
             shutil.copyfile(ROOT / name, self.root / name)
         self.set_version(NEXT)
         (self.root / "CHANGELOG.md").write_text(
-            f"# Changelog\n\n## Unreleased\n\n## {NEXT} — 2026-12-24\n\n### Added\n\n- News.\n\n## 9.8.6\n\n- Old.\n",
+            f"# Changelog\n\n## [Unreleased]\n\n- Later.\n\n## [{NEXT}] - 2026-12-24\n\n### Added\n\n- News.\n\n"
+            "## [9.8.6] - 2026-12-01\n\n- Old.\n",
             encoding="utf-8")
         self.origin = self.base / "origin.git"
         subprocess.run(["git", "init", "--quiet", "--bare", str(self.origin)], check=True, timeout=60)
@@ -208,6 +209,17 @@ class RepositoryTests(Sandbox):
         for version in ("Unreleased", "9.8", "7.7.7"):
             with self.subTest(version), self.assertRaisesRegex(release.Refused, "no section"):
                 release.changelog_section(version, self.root)
+        changelog = self.root / "CHANGELOG.md"
+        text = changelog.read_text(encoding="utf-8")
+        for reason, wrong in {
+            "twice": text + f"\n## [{NEXT}] - 2026-12-25\n\n- Again.\n",
+            "no brackets": text.replace(f"[{NEXT}]", NEXT),
+            "no date": text.replace(f"[{NEXT}] - 2026-12-24", f"[{NEXT}]"),
+            "empty": text.replace("### Added\n\n- News.\n\n", ""),
+        }.items():
+            changelog.write_text(wrong, encoding="utf-8")
+            with self.subTest(reason), self.assertRaisesRegex(release.Refused, "no section"):
+                release.changelog_section(NEXT, self.root)
 
     def test_a_tag_needs_a_passed_check_of_exactly_this_commit(self):
         with self.assertRaisesRegex(release.Refused, "has not passed"):
@@ -321,7 +333,7 @@ class RepositoryTests(Sandbox):
             with self.subTest(reason, tag=name), self.assertRaisesRegex(release.Refused, reason):
                 self.prepare("push", name, **more)
         changelog = self.root / "CHANGELOG.md"
-        changelog.write_text(changelog.read_text(encoding="utf-8").replace(f"## {NEXT}", "## 9.9.9"), encoding="utf-8")
+        changelog.write_text(changelog.read_text(encoding="utf-8").replace(f"## [{NEXT}]", "## [9.9.9]"), encoding="utf-8")
         with self.assertRaisesRegex(release.Refused, "no section"):
             self.prepare("push", f"v{NEXT}")
 

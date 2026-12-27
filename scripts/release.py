@@ -76,10 +76,10 @@ def one_version(root: Path = ROOT) -> str:
 
 def changelog_section(version: str, root: Path = ROOT) -> str:
     text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    match = re.search(rf"^## {re.escape(version)}(?=\s).*?\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-    if not match or not match[1].strip():
-        raise Refused(f"CHANGELOG.md has no section '## {version}' with content")
-    return match[1].strip()
+    sections = re.findall(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d\d-\d\d\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if len(sections) != 1 or not sections[0].strip():
+        raise Refused(f"CHANGELOG.md has no section '## [{version}] - YYYY-MM-DD' with content, or more than one")
+    return sections[0].strip()
 
 
 def refuse_not_higher(version: str, published: list[str]) -> None:
