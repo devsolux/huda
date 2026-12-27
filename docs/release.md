@@ -120,7 +120,8 @@ macOS, Windows or GitHub's identity token.
 ## Making a release
 
 1. Set the version in `Cargo.toml` and in the files that repeat it, and move the changelog's
-   `## [Unreleased]` entries to a section `## [X.Y.Z] - YYYY-MM-DD` for the version. Commit. The message must not contain
+   `## [Unreleased]` entries to a section `## [X.Y.Z] - YYYY-MM-DD` for the version. The build bundles
+   exactly this section for the About window. Commit. The message must not contain
    `[skip ci]` or a similar mark, because GitHub would ignore the tag as well.
 2. `make release-check`. If it fails, fix the cause, commit and start again.
 3. `make release-tag`. It refuses if files are uncommitted, or if the check did not pass for exactly

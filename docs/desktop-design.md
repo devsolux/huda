@@ -43,6 +43,23 @@ fact.
 - **Asking.** The question, its language, the expansion and the button are one field. Command-Return
   asks, and an empty question cannot be sent.
 
+## About window
+
+About Huda is a window of its own and the only place that shows the version and its notes. It opens from
+the application menu on macOS, also while the main window is hidden, and from the end of the sidebar on
+Windows and Linux, which have no menu bar. Asking again brings the open window to the front as it is.
+
+- **Product.** The app icon, the name, the version once, the release date as the changelog writes it, the
+  description and the license.
+- **What's New** is a surface exactly 450 pt high, with its padding and edge, whatever is in it. It alone
+  scrolls. The heading and Close stay outside it, and the window never grows with the notes. Long addresses
+  and code wrap. Only when the screen is too low for the whole window does the surface get lower, and it
+  is 450 pt again on a higher one.
+- **Notes** are those of the version that runs and of no other. They were bundled when the app was built
+  (see [architecture](architecture.md)), so the window reads no file and contacts nothing. Without notes it
+  says "No release notes available for this version." Links are plain words. The notes stay English in every
+  language and run from left to right.
+
 ## Controls
 
 `desktop/widgets.rs` draws them. A button is a capsule and shows rest, hover, press, focus and disabled
@@ -150,6 +167,9 @@ one in focus, and one ring shows where focus is. A sheet keeps Tab inside it and
 makes a change a person has not read. A list of choices opens on the current one, the arrow keys move
 through it, and the focus returns to its button after a choice.
 
+The About window opens with the focus on its notes. The arrow keys, Page Up, Page Down, Home and End
+scroll them, Tab goes on to Close, and Escape closes the window.
+
 ## Screen readers
 
 eframe's AccessKit bridge is on: NSAccessibility on macOS, UI Automation on Windows and AT-SPI on
@@ -164,6 +184,7 @@ What a reader receives is designed, not left to defaults:
 - **Structure.** Each area has one level 1 heading and titled sections below it. The sidebar is a
   navigation landmark that says where you are, and it keeps its names when it shrinks to icons.
 - **Sheets** are modal dialogs named after their task, so nothing behind them is reached.
+- **Release notes** are a region named What's New, with their headings, and are marked as English.
 - **Language.** The window says which language and direction it has, so a reader picks the right voice.
 - **Results announce themselves.** A problem interrupts and anything else waits its turn, because
   that line may be the only sign that something happened.
@@ -214,3 +235,10 @@ one area each. `desktop/language_tests.rs` reads every area in all six,
 in the default and the smallest window. The tests ran on macOS and Linux, both arm64. The code for
 Windows was only type-checked. Nobody has yet looked at Arabic in Segoe UI or at the native menus in
 another language.
+
+The About window was opened as a real window on macOS arm64, in a debug build outside the source tree
+with an empty profile, once with the network and the source folder blocked: in German and dark, in Arabic and light, asked for twice, closed and opened again,
+opened while the main window was hidden, and with the interface enlarged until the screen was too low. A
+temporary hook opened it and pressed its keys, so its menu entry was not clicked and no physical key was
+pressed. `desktop/about_tests.rs` drives the same window without a screen, with keys and a wheel. Nobody
+has looked at it on Windows or Linux.

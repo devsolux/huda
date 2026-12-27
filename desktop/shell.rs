@@ -12,6 +12,7 @@ pub enum Action {
     Show,
     /// Shows the window with this area.
     Open(Tab),
+    About,
     /// Collapses or expands the sidebar.
     Sidebar,
     Startup,
@@ -86,6 +87,7 @@ impl Tray {
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let action = match event.id.0.as_str() {
                 "show" => Action::Show,
+                "about" => Action::About,
                 "sidebar" => Action::Sidebar,
                 "startup" => Action::Startup,
                 "quit" => Action::Quit,
@@ -132,9 +134,10 @@ impl Drop for Tray {
 }
 
 /// The macOS menu bar. Without one of its own, an app's menu is named after its executable file,
-/// which would read "Quit huda-desktop". The About panel says what Huda is, View goes to every
-/// area, and Window has the system's own commands. Other systems have no application menu bar, so
-/// there is nothing to build there.
+/// which would read "Quit huda-desktop". About opens Huda's own window, because the system's panel has
+/// no room for the notes of a release. View goes to every area, and Window has the system's own
+/// commands. Other systems have no application menu bar, so there is nothing to build there; the
+/// sidebar has About instead.
 pub struct AppMenu {
     #[cfg(target_os = "macos")]
     _menu: Menu,
@@ -155,16 +158,9 @@ impl AppMenu {
     pub fn create(locale: &Locale, collapsed: bool) -> Result<Option<Self>> {
         #[cfg(target_os = "macos")]
         {
-            use tray_icon::menu::{AboutMetadata, Submenu, accelerator::Accelerator};
+            use tray_icon::menu::{Submenu, accelerator::Accelerator};
             let failed = |_| Error::new("MENU_UNAVAILABLE", "Cannot create the application menu");
-            let about = AboutMetadata {
-                name: Some(huda::APP_NAME.to_owned()),
-                version: Some(huda::VERSION.to_owned()),
-                short_version: Some(huda::VERSION.to_owned()),
-                copyright: Some(huda::COPYRIGHT.to_owned()),
-                credits: Some(locale.known(huda::DESCRIPTION).to_owned()),
-                ..Default::default()
-            };
+            let about = MenuItem::with_id("about", locale.get(&m::MENU_ABOUT), true, None);
             let settings = MenuItem::with_id(
                 Tab::Settings.menu_id(),
                 locale.get(&m::MENU_SETTINGS),
@@ -175,7 +171,7 @@ impl AppMenu {
                 huda::APP_NAME,
                 true,
                 &[
-                    &PredefinedMenuItem::about(Some(locale.get(&m::MENU_ABOUT)), Some(about)),
+                    &about,
                     &PredefinedMenuItem::separator(),
                     &settings,
                     &PredefinedMenuItem::separator(),

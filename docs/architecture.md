@@ -51,6 +51,14 @@ line, MCP and REST keep their English texts and codes; the desktop translates th
 their exact words and shows any other as it came. The saved choice is one small private file of the
 profile, read and written through `runtime/profile.rs`.
 
+`desktop/about.rs` shows the one About window. Its release notes come from `CHANGELOG.md` when the app is
+built: `build.rs` parses the Markdown, takes the one section `## [version] - YYYY-MM-DD` of exactly the
+version in `Cargo.toml`, and bundles its text without link destinations or HTML. No other section reaches
+the app. A section that is missing, doubled, malformed or empty bundles nothing, and the build warns. The
+app compares the bundled version with its own before it shows the notes. It never reads a changelog, a
+checkout or a network service. `desktop/changelog.rs` holds this selection, and only the build and the
+tests compile it.
+
 Product identity is Huda / `com.devsolux.huda`, on every system and in development runs. Every
 name a person sees says Huda: the macOS app menu is built by the desktop, because the default one is
 named after the executable file. `huda` and `huda-desktop` stay distinct file names, because the

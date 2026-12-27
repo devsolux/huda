@@ -70,11 +70,16 @@ impl App {
         }
     }
 
-    /// One frame, and what a screen reader is told after it.
-    pub fn frame(&mut self, input: egui::RawInput) -> TreeUpdate {
+    /// One frame and all that comes out of it.
+    pub fn output(&mut self, input: egui::RawInput) -> egui::FullOutput {
         let mut output = self.context.run_ui(input, |ui| self.desktop.body(ui));
         output.textures_delta.clear();
-        let update = output.platform_output.accesskit_update;
+        output
+    }
+
+    /// One frame, and what a screen reader is told after it.
+    pub fn frame(&mut self, input: egui::RawInput) -> TreeUpdate {
+        let update = self.output(input).platform_output.accesskit_update;
         update.expect("accessibility is enabled")
     }
 
@@ -379,25 +384,22 @@ fn an_area_with_no_answer_says_what_belongs_there_and_makes_way_for_one() {
     assert!(!says(&app.area(Tab::Space)));
 }
 
+/// They belong to the About window alone.
 #[test]
-fn settings_say_what_huda_is_under_its_one_name() {
+fn settings_name_neither_the_version_nor_its_notes() {
     let mut app = App::new();
     let tree = app.area(Tab::Settings);
-    let about = position(&tree, "About");
-    // The sidebar also says Huda; the About section's own name comes after its heading.
-    let name = about
-        + tree[about..]
-            .iter()
-            .position(|node| node.name == huda::APP_NAME)
-            .expect("About names Huda");
-    let description = position(&tree, huda::DESCRIPTION);
-    let version = position(
-        &tree,
-        &format!("Version {} · {}", huda::VERSION, huda::APP_ID),
-    );
-    assert!(about < name && name < description && description < version);
-    assert!(
-        tree.iter()
-            .all(|node| !node.name.contains("huda-desktop") && !node.name.contains("huda-app"))
-    );
+    position(&tree, "This Profile");
+    for node in &tree {
+        for word in [
+            huda::VERSION,
+            "Version",
+            "What's New",
+            "Released",
+            huda::DESCRIPTION,
+        ] {
+            assert!(!node.name.contains(word), "{word:?} in {node:?}");
+        }
+        assert!(!node.name.contains("huda-desktop") && !node.name.contains("huda-app"));
+    }
 }

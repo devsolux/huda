@@ -873,7 +873,7 @@ pub fn labelled(response: &Response, name: &str) {
 }
 
 /// Marks text as a heading, which is how a screen reader moves through a page.
-fn as_heading(response: &Response, level: usize) {
+pub fn as_heading(response: &Response, level: usize) {
     response.ctx.accesskit_node_builder(response.id, |node| {
         node.set_role(Role::Heading);
         node.set_level(level);
@@ -962,6 +962,7 @@ pub enum Icon {
     Search,
     More,
     Sidebar,
+    Info,
 }
 
 /// Draws an icon of 16 points, or a larger one, whose stroke grows less than its size.
@@ -1048,6 +1049,11 @@ fn draw_icon(ui: &Ui, icon: Icon, center: Pos2, scale: f32, color: Color32) {
             let window = boxed(0.0, 0.0, 14.0, 11.0);
             painter.rect_stroke(window, 2.5 * scale, stroke, StrokeKind::Middle);
             painter.line_segment([at(side, -5.5), at(side, 5.5)], stroke);
+        }
+        Icon::Info => {
+            painter.circle_stroke(center, 6.4 * scale, stroke);
+            painter.circle_filled(at(0.0, -2.9), 0.9 * scale, color);
+            painter.line_segment([at(0.0, -0.6), at(0.0, 3.4)], stroke);
         }
     }
 }

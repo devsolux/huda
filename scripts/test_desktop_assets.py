@@ -96,6 +96,13 @@ class DesktopSourceTests(unittest.TestCase):
             self.assertTrue(data["dependencies"][name]["optional"], name)
             self.assertEqual(data["dependencies"][name]["version"], f"={version}")
             self.assertIn(f"dep:{name}", data["features"]["desktop"])
+        # Only the build and the tests read Markdown, never the app.
+        parser = data["build-dependencies"]["pulldown-cmark"]
+        self.assertTrue(parser["optional"])
+        self.assertEqual(parser["version"], "=0.13.6")
+        self.assertEqual(data["dev-dependencies"]["pulldown-cmark"]["version"], parser["version"])
+        self.assertIn("dep:pulldown-cmark", data["features"]["desktop"])
+        self.assertNotIn("pulldown-cmark", data["dependencies"])
 
     def test_the_arabic_font_is_the_one_the_notice_names(self):
         digest = hashlib.sha256((ROOT / "assets/fonts/NotoSansArabic.ttf").read_bytes()).hexdigest()

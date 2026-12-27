@@ -133,9 +133,6 @@ messages! {
     PROFILE: "settings.profile" = "This Profile";
     PROFILE_INITIALIZED: "settings.profile.initialized" = "Initialized";
     PROFILE_NOT_INITIALIZED: "settings.profile.not_initialized" = "Not initialized";
-    ABOUT: "settings.about" = "About";
-    ABOUT_VERSION: "settings.about.version" = "Version {version} · {id}";
-    ABOUT_LICENSE: "settings.about.license" = "MIT License · {copyright}";
     QUIT: "quit" = "Quit Huda";
     QUIT_DETAIL: "quit.detail" = "Quitting the desktop never stops a Core that serves another client.";
     QUIT_WITH_CORE: "quit.core" = "Quit Huda and Core";
@@ -157,6 +154,14 @@ messages! {
     MENU_MINIMIZE: "menu.minimize" = "Minimize";
     MENU_ZOOM: "menu.zoom" = "Zoom";
     START_FAILED: "start.failed" = "Huda could not start";
+
+    // About
+    ABOUT_VERSION: "about.version" = "Version {version}";
+    ABOUT_RELEASED: "about.released" = "Released on {date}";
+    ABOUT_LICENSE: "about.license" = "MIT License · {copyright}";
+    ABOUT_NOTES: "about.notes" = "What's New";
+    ABOUT_NO_NOTES: "about.notes.none" = "No release notes available for this version.";
+    ABOUT_CLOSE: "about.close" = "Close";
 
     // Answers
     RESULT_NONE: "result.none" = "The result appears here";

@@ -75,6 +75,7 @@ def one_version(root: Path = ROOT) -> str:
 
 
 def changelog_section(version: str, root: Path = ROOT) -> str:
+    """The notes of this version. The About window takes them by the same heading (desktop/changelog.rs)."""
     text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     sections = re.findall(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d\d-\d\d\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     if len(sections) != 1 or not sections[0].strip():

@@ -414,7 +414,7 @@ fn no_english_is_left_in_another_language() {
     for (language, same) in [
         (
             Language::German,
-            &["Editor", "Graph", "Operation", "System", "Version"][..],
+            &["Editor", "Graph", "Operation", "System"][..],
         ),
         (Language::Turkish, &[]),
         (Language::Spanish, &["Editor"]),
@@ -426,7 +426,6 @@ fn no_english_is_left_in_another_language() {
                 "Active",
                 "Question",
                 "Sources",
-                "Version",
             ],
         ),
         (Language::Arabic, &[]),
@@ -434,13 +433,7 @@ fn no_english_is_left_in_another_language() {
         let translated = said(language);
         let left: Vec<_> = english
             .intersection(&translated)
-            .map(|name| {
-                if name.starts_with("Version ") {
-                    "Version"
-                } else {
-                    name
-                }
-            })
+            .map(String::as_str)
             .filter(|name| !NAMES.contains(name) && !DATA.contains(name) && *name != folder)
             .collect();
         assert_eq!(left, same, "{language:?}");

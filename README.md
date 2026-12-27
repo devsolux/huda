@@ -64,8 +64,8 @@ external services unless you explicitly configure and authorize it.
 - **AI client connections** — one list of AI clients with each one's real state, and connect,
   repair and disconnect that show the change first. See [AI clients](#ai-clients-mcp).
 - **Native desktop** — an egui application with a sidebar, light and dark appearances that follow
-  the system, keyboard and screen-reader support, a tray menu, opt-in launch at login and
-  single-instance activation.
+  the system, keyboard and screen-reader support, a tray menu, opt-in launch at login,
+  single-instance activation and an About window with the notes of the installed release.
 - **Six languages** — the desktop speaks English, German, Turkish, Spanish, French and Arabic,
   which runs from right to left. It follows your system's preferred languages until you choose one
   in Settings. The command line, MCP and REST stay in English.

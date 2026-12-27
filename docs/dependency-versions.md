@@ -33,6 +33,7 @@ after the [2026-12-11 update](#2026-12-11-update) and the
 | eframe/egui | 0.38.1, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.1/eframe/trait.App.html |
 | sys-locale / unicode-bidi | 0.3.2 / 0.3.18, desktop only | https://docs.rs/sys-locale/latest/sys_locale/ · https://docs.rs/unicode-bidi/latest/unicode_bidi/ |
 | ICU4X: icu_locale_core, icu_plurals, icu_decimal | 2.4.0, desktop only | https://docs.rs/icu_plurals/latest/icu_plurals/ · https://docs.rs/icu_decimal/latest/icu_decimal/ |
+| pulldown-cmark | 0.13.6, desktop builds only (`build.rs`) | https://docs.rs/pulldown-cmark/latest/pulldown_cmark/ |
 | reqwest | 0.13.5 | https://docs.rs/reqwest/latest/reqwest/ |
 | keyring | 4.2.0, `v1` facade | https://docs.rs/keyring/latest/keyring/v1/ |
 | rusqlite | 0.44.0, bundling SQLite 3.55.0 | https://docs.rs/rusqlite/latest/rusqlite/ |
@@ -854,3 +855,22 @@ shipped target compiles.
   run there. Intel macOS and Linux x86_64 were not built.
 - The tray icon was not clicked on any system. `make ci`, `make security` and `make audit` did not run, so
   the lock was not checked for advisories.
+
+## 2026-12-27 Markdown parser for the release notes
+
+`build.rs` needs a Markdown parser to take the notes of one release out of `CHANGELOG.md`, because a
+heading inside code or a quotation must not end them. The lock gains two packages and changes no other
+(576 entries).
+
+- **pulldown-cmark** 0.13.6, the latest release, MIT, without its default features. It is a build
+  dependency of the `desktop` feature and a development dependency for the tests, so the app and `huda`
+  contain none of it.
+- **unicase** 2.10.0 comes with it.
+- serde and serde_json, already pinned, are now build dependencies of `desktop` as well.
+
+**Verification** on native `aarch64-apple-darwin` with this lock and Rust 1.101.0:
+- rustfmt, and strict Clippy with the default and with all features.
+- The tests with the default features (181 library, 16 integration), without them (180 and 16) and with
+  all features (536 library, 130 desktop, 16 integration).
+- `cargo audit` reports the same three warnings as before and no vulnerability.
+- Linux, Windows and Intel macOS were not built. `make ci`, `make security` and `make audit` did not run.

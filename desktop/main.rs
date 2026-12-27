@@ -1,9 +1,13 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! Native client: no SQLite connection, publication policy, model, or provider logic in the UI.
+mod about;
 mod bidi;
+#[cfg(test)]
+mod changelog;
 mod clients;
 mod graph;
 mod i18n;
+mod release_notes;
 mod results;
 mod shell;
 mod startup;
@@ -119,6 +123,18 @@ const TITLE_BAR: f32 = if cfg!(target_os = "macos") {
 } else {
     10.0
 };
+/// Says which language a window is in and which way it runs. Everything in it inherits both, its
+/// dialogs and menus too.
+fn describe_window(context: &egui::Context, language: Language) {
+    context.accesskit_node_builder(egui::accesskit_root_id(), |node| {
+        node.set_language(language.id());
+        node.set_text_direction(if language.is_rtl() {
+            egui::accesskit::TextDirection::RightToLeft
+        } else {
+            egui::accesskit::TextDirection::LeftToRight
+        });
+    });
+}
 /// What an area that runs operations holds. Each has its own, so an input written for one area is
 /// never run from another.
 struct Form {
@@ -165,6 +181,7 @@ const INTEGRATION_OPERATIONS: [&str; 7] = [
 struct Desktop {
     client: Client,
     clients: clients::Panel,
+    about: about::About,
     tab: Tab,
     /// The person chose the sidebar without its names.
     sidebar_collapsed: bool,
@@ -219,6 +236,7 @@ impl Desktop {
         Self {
             clients: clients::Panel::new(profile.clone(), context.clone()),
             client: Client::new(profile, "owner", true),
+            about: about::About::default(),
             tab: Tab::Space,
             sidebar_collapsed: false,
             editor: Form::new("explore_relations"),
@@ -589,6 +607,7 @@ impl eframe::App for Desktop {
                     self.tab = tab;
                     shell::show(context);
                 }
+                shell::Action::About => self.about.open(context),
                 shell::Action::Sidebar => self.toggle_sidebar(context),
                 shell::Action::Startup => {
                     if let Some(state) = self.startup_state {
@@ -679,16 +698,7 @@ impl Desktop {
     }
     fn body(&mut self, ui: &mut egui::Ui) {
         let context = ui.ctx().clone();
-        let language = i18n::of(&context).language();
-        // Everything in the window inherits both, its dialogs and menus too.
-        context.accesskit_node_builder(egui::accesskit_root_id(), |node| {
-            node.set_language(language.id());
-            node.set_text_direction(if language.is_rtl() {
-                egui::accesskit::TextDirection::RightToLeft
-            } else {
-                egui::accesskit::TextDirection::LeftToRight
-            });
-        });
+        describe_window(&context, i18n::of(&context).language());
         self.shortcuts(&context);
         self.sidebar_ui(ui);
         let palette = theme::palette(&context);
@@ -705,6 +715,7 @@ impl Desktop {
                 ui.with_layout(widgets::column(ui.ctx()), |ui| self.detail_ui(ui));
             });
         widgets::focus_ring(&context);
+        self.about.show(&context);
     }
     fn shortcuts(&mut self, context: &egui::Context) {
         use egui::{Key, Modifiers};
@@ -826,6 +837,19 @@ impl Desktop {
                     self.tab = *tab;
                 }
             }
+        }
+        // Where a menu bar has it, it is there and only there.
+        if self.app_menu.is_none()
+            && widgets::sidebar_row(
+                ui,
+                widgets::Icon::Info,
+                t.get(&m::MENU_ABOUT),
+                false,
+                compact,
+            )
+            .clicked()
+        {
+            self.about.open(ui.ctx());
         }
     }
     fn detail_ui(&mut self, ui: &mut egui::Ui) {
@@ -1298,23 +1322,6 @@ impl Desktop {
                 widgets::row_detail(ui, &self.client.profile.directory().display().to_string());
             });
         });
-        widgets::section(ui, Some(t.get(&m::ABOUT)), |section| {
-            section.row(|ui| {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 14.0;
-                    widgets::app_icon(ui, 52.0);
-                    ui.with_layout(widgets::column(ui.ctx()), |ui| {
-                        let name = egui::RichText::new(huda::APP_NAME);
-                        widgets::label(ui, name.font(theme::title()));
-                        widgets::label(ui, t.known(huda::DESCRIPTION));
-                        let version = [("version", huda::VERSION), ("id", huda::APP_ID)];
-                        widgets::row_detail(ui, &t.with(&m::ABOUT_VERSION, &version));
-                        let license = [("copyright", huda::COPYRIGHT)];
-                        widgets::row_detail(ui, &t.with(&m::ABOUT_LICENSE, &license));
-                    });
-                });
-            });
-        });
         widgets::section(ui, None, |section| {
             section.row(|ui| {
                 widgets::row_with_trailing(
@@ -1489,7 +1496,11 @@ fn main() -> std::process::ExitCode {
     }
 }
 #[cfg(test)]
+mod about_tests;
+#[cfg(test)]
 mod accessibility_tests;
+#[cfg(test)]
+mod changelog_tests;
 #[cfg(test)]
 mod language_tests;
 #[cfg(test)]

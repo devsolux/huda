@@ -25,7 +25,7 @@ Huda has not been qualified for security. Try it first with data that you can do
   a language model on your own computer are optional, and Huda downloads no model.
 - **A native desktop app** with light and dark appearances, keyboard and screen-reader support, a tray
   menu and, if you want it, launch at login. It speaks English, German, Turkish, Spanish, French and
-  Arabic.
+  Arabic. About Huda shows the version that runs and what is new in it, also offline.
 - **For AI clients and scripts.** Huda is an MCP server for the AI clients on your computer, shows the
   real state of each one and connects it on macOS when you agree. The command line program `huda` is in
   every package, and a local REST interface can be switched on. Huda speaks only MCP `2026-07-28`, so a
