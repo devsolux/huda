@@ -13,3 +13,9 @@ A native release needs actual native install/MCP/GUI/backup/restore/suspend/upgr
 ## Measured: importing into a large store
 
 On 2027-01-01, on an Apple Silicon Mac that other programs were using too, one import of 1,000 statements into a store with 200,000 assertions took **1.2 s** with the index of schema 2 and **25.0 s** without it (release build, one run each, the second import after the first). The two differ only by that index. This is no target and no qualification of a store of that size. Repeat it with `cargo test --release --lib a_large_store -- --ignored --nocapture`. `scripts/check_sqlite.py` checks on every run that the lookups by relation use the index.
+
+## Measured: code symbols across an edit
+
+On 2027-01-01 the code adapter's `tree-sitter-syntax-v1` and `tree-sitter-syntax-v2` read the same 2,658 files in all 21 languages it accepts: public sources of installed packages and toolchains, and one small hand-written file each for TypeScript, TSX, JSX, Dart and C#. Both found the same 35,965 definitions at the same places. 183 names differ, all of them definitions inside a function that v1 called members of the class around it.
+
+Then each file was read again with one empty line added at its top. Of the 33,723 symbols that the adapter publishes from files it accepts, v1 kept the identity of **2** and v2 that of **33,723**. The comparison program and its file list are not in the repository. The tests of `src/acquisition/code/mod.rs` check both properties on small files.

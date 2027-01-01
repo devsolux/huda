@@ -823,7 +823,9 @@ fn walk_for_relations(
             .map(|n| node_text(&n, source).to_string()),
         _ => None,
     };
-    let effective_class = child_class.as_deref().or(current_class);
+    let effective_class = child_class
+        .as_deref()
+        .or(current_class.filter(|_| !config.holds_locals(kind)));
 
     // Compute child_rust_impl: when entering a Rust impl_item, capture the
     // type name so nested call_expression arms can fill SelfRecv/SelfType

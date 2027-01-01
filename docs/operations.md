@@ -40,6 +40,12 @@ The privileged `backup` handler takes a simple basename, creates a new private f
 
 Automatic restore, erasure and uninstall cleanup are deliberately absent. Restore/migration procedures need native tests and explicit retention-aware authorization; no old code edge is silently imported as truth.
 
+## Code captures
+
+`ingest_source` with the `code` format exists only in builds with the `code-adapter` feature, which the packages do not have. It reads the one file in the request, whole, or refuses it. Give each file an extraction scope of its own. With `coverage_complete_for_scope`, reading the file again withdraws the symbols it no longer has; without it, every capture only adds. In a scope that several files share, a complete capture of one withdraws the symbols of the others.
+
+Extractor `tree-sitter-syntax-v2` gives a symbol an identity that no longer contains its line, so symbols that `v1` published are not the same entities. One complete capture of a file replaces them.
+
 ## Storage quota
 
 What a publication stores is never erased, so each principal has a quota for it: **1 GiB** unless an admin sets another. Captures, proposals and the results kept for retries count, in bytes of JSON. The assertions read from a capture do not, nor does its job's report; both grow with what counts. A retry stores nothing, and content captured again unchanged is not stored again. `status` shows the caller's `stored_bytes` and `storage_quota_bytes`.

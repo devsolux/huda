@@ -1669,6 +1669,89 @@ fn a_model_is_offered_what_the_source_may_publish_however_large_the_registry_is(
     assert!(offered.contains(&"core:DEPENDS_ON@1".into()));
     assert!(offered[1..].iter().all(|key| key.starts_with("core:")));
 }
+#[cfg(feature = "code-adapter")]
+#[test]
+fn a_whole_file_read_again_withdraws_the_symbols_it_no_longer_has() {
+    use crate::acquisition::code;
+    let mut f = Fixture::new();
+    let epochs = f.store.epochs().unwrap();
+    let request = RegisterTypeRequest {
+        relation_type: code::definition_type(),
+        expected_registry_epoch: epochs.registry,
+        expected_policy_epoch: epochs.policy,
+    };
+    f.store.register_type(&f.caller, request).unwrap();
+    let policy = SourcePolicy {
+        source_key: "source-code".into(),
+        scope: "local".into(),
+        allowed_actors: ["owner".into()].into(),
+        allowed_types: ["code:DEFINED_IN@1".into()].into(),
+        entity_namespaces: ["repo".into()].into(),
+        auto_admit_structured: true,
+        auto_admit_semantic: false,
+    };
+    let request = AdmitSourceRequest {
+        policy,
+        expected_policy_epoch: f.store.epochs().unwrap().policy,
+    };
+    f.store.admit_source(&f.caller, request).unwrap();
+    // What an earlier Huda read from the file, under the identities it used.
+    let old = "def a():\n    pass\n\ndef b():\n    pass\n";
+    let mut data = code::extract(old, "python", "m.py", "repo", &|| Ok(())).unwrap();
+    data.entities.truncate(2);
+    data.assertions.truncate(1);
+    let mut batch = f.batch("0", 0, false, data);
+    batch.source_key = "source-code".into();
+    batch.scope_key = "m.py".into();
+    batch.extractor_digest = "tree-sitter-syntax-v1".into();
+    f.store.publish_source(&f.caller, batch).unwrap();
+
+    let epoch = f.store.epochs().unwrap().policy;
+    let app = crate::api::App::new(f.store, std::sync::Arc::new(UnavailableModel));
+    let read = |generation: u64, text: &str, complete: bool| {
+        let input = json!({
+            "source_key": "source-code", "revision": format!("r{generation}"),
+            "expected_generation": generation, "extraction_scope_key": "m.py",
+            "coverage_complete_for_scope": complete,
+            "idempotency_key": format!("read-{generation}"), "expected_policy_epoch": epoch,
+            "payload": {
+                "format": "code", "text": text, "language": "python",
+                "relative_path": "m.py", "root_namespace": "repo",
+            },
+        });
+        let job = app.dispatch(&f.caller, "ingest_source", input).unwrap();
+        let request = json!({"job_id": job["job_id"]});
+        loop {
+            let job = app.dispatch(&f.caller, "get_job", request.clone()).unwrap();
+            if !matches!(job["state"].as_str(), Some("queued" | "running")) {
+                break job["report"]["import"].clone();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let count = |import: &Value, key: &str| import[key].as_array().unwrap().len();
+    let first = read(1, old, true);
+    assert_eq!(
+        (
+            count(&first, "published"),
+            count(&first, "withdrawn_assertion_ids")
+        ),
+        (2, 1)
+    );
+    // `a` moved and stays the same symbol; `b` is gone.
+    let edited = "import os\n\ndef a():\n    pass\n\ndef c():\n    pass\n";
+    let partial = read(2, edited, false);
+    assert_eq!(count(&partial, "withdrawn_assertion_ids"), 0);
+    assert_eq!(
+        partial["published"][0]["assertion_id"],
+        first["published"][0]["assertion_id"]
+    );
+    let whole = read(3, edited, true);
+    assert_eq!(
+        whole["withdrawn_assertion_ids"],
+        json!([first["published"][1]["assertion_id"]])
+    );
+}
 struct OversizedInputModel;
 impl LocalLlm for OversizedInputModel {
     fn available(&self) -> bool {

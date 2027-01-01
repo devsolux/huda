@@ -113,6 +113,51 @@ impl LanguageConfig {
     }
 }
 
+impl LanguageConfig {
+    /// Whether what is defined inside a node of this kind is local to a function, and not a member
+    /// of the type around that function. Both walks ask here, or a relation would name a scope
+    /// that no node has.
+    pub fn holds_locals(&self, kind: &str) -> bool {
+        match self.name {
+            // A `def` in a `def` defines a method of the class.
+            "ruby" => false,
+            // A signature stands beside its body, and only the body holds locals.
+            "dart" => matches!(kind, "function_body" | "function_expression"),
+            _ => matches!(
+                kind,
+                "function_declaration"
+                    | "function_definition"
+                    | "async_function_definition"
+                    | "function_item"
+                    | "function_expression"
+                    | "generator_function"
+                    | "generator_function_declaration"
+                    | "arrow_function"
+                    | "anonymous_function"
+                    | "anonymous_method_expression"
+                    | "closure_expression"
+                    | "lambda_expression"
+                    | "lambda_literal"
+                    | "local_function_statement"
+                    | "method_definition"
+                    | "method_declaration"
+                    | "constructor_declaration"
+                    | "destructor_declaration"
+                    | "operator_declaration"
+                    | "conversion_operator_declaration"
+                    | "accessor_declaration"
+                    | "secondary_constructor"
+                    | "anonymous_initializer"
+                    | "init_declaration"
+                    | "deinit_declaration"
+                    | "computed_getter"
+                    | "computed_setter"
+                    | "class_static_block"
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

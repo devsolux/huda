@@ -5,24 +5,6 @@ migration, a change of published identity, or native qualification on a target t
 cannot test locally. Each entry gives the evidence, the options and a recommendation, and
 waits for a maintainer decision. Nothing here is a qualified result.
 
-## 2. Code-symbol identity in the optional code adapter
-
-- **Evidence:** `src/acquisition/code/mod.rs` hashes the signature, start line and end line
-  into each symbol's canonical key. Adding one line at the top of a file gives every symbol a
-  new identity. Code captures are partial by design (`admission.rs`), so the previous
-  identities are never withdrawn, and stale "defined in" relations accumulate. Separately,
-  `extract_nodes` passes `parent_class` into function bodies, so a function nested in a method
-  is published as `Class.nested` with kind `method` (Python, Rust, C#).
-- **Options:**
-  - Key symbols on (kind, qualified name, signature, ordinal among identical siblings). Let a
-    whole-file capture attest completeness for its own extraction scope, so a re-capture
-    withdraws symbols that disappeared. Stop class qualification at function bodies.
-  - Keep the current keys and document code captures as append-only snapshots.
-- **Constraint:** either change alters the canonical keys of code entities that are already
-  published. Existing assertions stay valid but are not linked to the new identities.
-- **Recommendation:** the first option as one versioned extractor change
-  (`tree-sitter-syntax-v2`), with a recorded differential run over the parser corpus.
-
 ## 3. Login entry for a moved application
 
 - **Evidence:** auto-launch 0.6.1's `is_enabled` only checks that the LaunchAgent plist, the

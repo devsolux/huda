@@ -139,11 +139,14 @@ impl IngestRequest {
         text(&self.revision, 256)?;
         identifier(&self.extraction_scope_key)?;
         text(&self.idempotency_key, 128)?;
-        if !matches!(self.payload, SourcePayload::Relations { .. })
-            && self.coverage_complete_for_scope
+        // A model can miss what a text says. A code file is read whole or refused.
+        if matches!(
+            self.payload,
+            SourcePayload::Text { .. } | SourcePayload::Markdown { .. }
+        ) && self.coverage_complete_for_scope
         {
             return Err(Error::invalid(
-                "Semantic/code extraction is partial-additive; it cannot attest complete scope coverage",
+                "Semantic extraction is partial-additive; it cannot attest complete scope coverage",
             ));
         }
         require(

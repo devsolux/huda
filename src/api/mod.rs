@@ -392,7 +392,7 @@ impl App {
                                     root_namespace,
                                     &|| caller.check(),
                                 )?,
-                                "tree-sitter-syntax-v1",
+                                "tree-sitter-syntax-v2",
                                 "specialized_adapter",
                             )
                         }

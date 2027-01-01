@@ -1054,17 +1054,11 @@ fn extract_nodes(
         // from `method_declaration` (handled above). Without extraction the
         // function has no symbol node, so a top-level `void Greet(){}` invoked via
         // the v49 `<module>` call edge dangled unresolved and the function was
-        // invisible to callgraph/impact/dead-code. Extract as a function-kind node
-        // (method-kind when nested in a class body, matching the method_declaration
-        // arm's parent_class convention). name/params come from the
+        // invisible to callgraph/impact/dead-code. Extract as a function-kind node:
+        // it is a member of no class. name/params come from the
         // `name`/`parameters` fields, which extract_signature_info already reads.
         "local_function_statement" if config.name == "csharp" => {
-            let nt = if parent_class.is_some() {
-                "method"
-            } else {
-                "function"
-            };
-            if let Some(mut parsed) = extract_function_node(&node, source, nt, parent_class) {
+            if let Some(mut parsed) = extract_function_node(&node, source, "function", None) {
                 parsed.is_test = node_is_test;
                 results.push(parsed);
             }
@@ -1555,13 +1549,13 @@ fn extract_nodes(
         _ => {}
     }
 
-    // Recurse into children
+    // Recurse into children. What a function defines inside is no member of its class.
     extract_children(
         node,
         source,
         language,
         config,
-        parent_class,
+        parent_class.filter(|_| !config.holds_locals(kind)),
         results,
         depth,
         node_is_test,

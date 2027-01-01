@@ -86,15 +86,35 @@ pub fn extract(
         assertions: vec![],
     };
     let mut seen = std::collections::BTreeSet::new();
+    let mut twins = BTreeMap::new();
     for node in nodes {
         require(
             data.assertions.len() < 500,
             "LIMIT_EXCEEDED",
             "Too many definitions in one code capture",
         )?;
-        let name = node.qualified_name.as_deref().unwrap_or(&node.name);
-        // The explicit input namespace and signature discriminator prevent label-only identity.
-        let discriminator = stable_id("sig", &(&node.signature, node.start_line, node.end_line))?;
+        let mut name = node.qualified_name.as_deref().unwrap_or(&node.name);
+        // An inline route handler has no name of its own. The parser calls it `GET /x#L12`, after
+        // the line it is in.
+        let line = format!("#L{}", node.start_line);
+        if node.node_type == "function" {
+            name = name.trim_suffix(line.as_str());
+        }
+        let twin = (
+            node.node_type.clone(),
+            name.to_owned(),
+            node.signature.clone(),
+        );
+        // The parser can report one definition twice.
+        if !seen.insert((twin.clone(), node.start_line, node.end_line)) {
+            continue;
+        }
+        // The signature prevents label-only identity. Definitions that are alike in all of this
+        // are counted in their order: a line number would give every symbol below an edit a new
+        // identity.
+        let ordinal = twins.entry(twin).or_insert(0u32);
+        let discriminator = stable_id("sig", &(&node.signature, *ordinal))?;
+        *ordinal += 1;
         // Entity bounds apply per symbol, not per file: a long name (a setext heading, say) is
         // shortened for display and an oversized key is digested. Keys that fit are unchanged.
         let canonical_key = bounded_key(
@@ -116,9 +136,6 @@ pub fn extract(
         let Ok(id) = entity.id() else {
             continue;
         };
-        if !seen.insert(id.clone()) {
-            continue;
-        }
         let relation = RelationInput {
             relation_type: "code:DEFINED_IN@1".into(),
             roles: BTreeMap::from([
@@ -216,6 +233,102 @@ mod tests {
                 .iter()
                 .all(|a| a.relation.relation_type == "code:DEFINED_IN@1" && a.evidence.is_empty())
         );
+    }
+    /// Name and key of every symbol, in the order of the file.
+    fn symbols(source: &str, language: &str) -> Vec<(String, String)> {
+        let data = extract(source, language, "src/m", "repo").unwrap();
+        let symbols = data.entities.into_iter().skip(1);
+        symbols.map(|e| (e.name, e.canonical_key)).collect()
+    }
+    #[test]
+    fn a_symbol_keeps_its_identity_when_the_file_around_it_changes() {
+        let python = "class A:\n    def m(self):\n        return 1\n\ndef f():\n    pass\n\ndef f():\n    pass\n";
+        let before = symbols(python, "python");
+        let names: Vec<_> = before.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["A", "A.m", "f", "f"]);
+        // The two alike are two symbols.
+        let keys: std::collections::BTreeSet<_> = before.iter().collect();
+        assert_eq!(keys.len(), 4);
+        let edited = format!("# A new first line.\nimport os\n\n{python}\ndef g():\n    pass\n")
+            .replace("return 1", "value = 1\n        return value");
+        let after = symbols(&edited, "python");
+        assert_eq!(after[..4], before);
+        assert_eq!(after[4].0, "g");
+        // Another signature is another symbol.
+        let changed = symbols(&python.replace("m(self)", "m(self, x)"), "python");
+        let kept: Vec<_> = changed.iter().zip(&before).map(|(a, b)| a == b).collect();
+        assert_eq!(kept, [true, false, true, true]);
+
+        // An inline route handler is named after its line only inside the parser.
+        let routes = "app.get('/x', (req, res) => { res.end(); });\n".repeat(2);
+        let before = symbols(&routes, "javascript");
+        assert_eq!(before.len(), 2);
+        assert!(before.iter().all(|(name, _)| name == "GET /x"));
+        assert_eq!(symbols(&format!("\n{routes}"), "javascript"), before);
+    }
+    #[test]
+    fn what_a_function_defines_inside_is_no_member_of_its_class() {
+        for (language, source, members, locals) in [
+            (
+                "python",
+                "class A:\n    def m(self):\n        def inner():\n            pass\n        class B:\n            def n(self):\n                pass\n",
+                ["A.m", "B.n"],
+                "inner",
+            ),
+            (
+                "rust",
+                "impl A { fn m() { fn inner() {} } }\nimpl B { fn n() {} }\n",
+                ["A.m", "B.n"],
+                "inner",
+            ),
+            (
+                "csharp",
+                "class A { void m() { void inner() {} inner(); } }\nclass B { void n() {} }\n",
+                ["A.m", "B.n"],
+                "inner",
+            ),
+            (
+                "typescript",
+                "class A { m() { function inner() {} inner(); } }\nclass B { n = () => { function deep() {} } }\n",
+                ["A.m", "B.n"],
+                "inner",
+            ),
+            (
+                "dart",
+                "class A { void m() { void inner() {} inner(); } }\nclass B { void n() {} }\n",
+                ["A.m", "B.n"],
+                "inner",
+            ),
+            (
+                "kotlin",
+                "class A {\n  fun m() {\n    fun inner() {}\n  }\n}\nclass B {\n  fun n() {}\n}\n",
+                ["A.m", "B.n"],
+                "inner",
+            ),
+            // A `def` in a `def` is a method of the class.
+            (
+                "ruby",
+                "class A\n  def m\n    def inner\n    end\n  end\nend\nclass B\n  def n\n  end\nend\n",
+                ["A.m", "B.n"],
+                "A.inner",
+            ),
+        ] {
+            let symbols = symbols(source, language);
+            let names: Vec<_> = symbols.iter().map(|(name, _)| name.as_str()).collect();
+            for name in members.iter().chain([&locals]) {
+                assert!(names.contains(name), "{language}: {name} in {names:?}");
+            }
+            let kind = |name: &str| {
+                let (_, key) = symbols.iter().find(|(n, _)| n == name).unwrap();
+                key.split(':').nth(2).unwrap().to_owned()
+            };
+            let expected = if language == "ruby" {
+                "method"
+            } else {
+                "function"
+            };
+            assert_eq!(kind(locals), expected, "{language}");
+        }
     }
     #[test]
     fn one_oversized_symbol_does_not_refuse_its_file() {
