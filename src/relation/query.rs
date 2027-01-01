@@ -876,7 +876,8 @@ impl Store {
             .into_iter()
             .filter(|r| relevant_ids.contains(&r.relation_id))
             .collect();
-        let conflicts = detect_conflicts(&relations, &goal);
+        let (conflicts, cut) = detect_conflicts(&relations, &goal);
+        truncated |= cut;
         let goal_met = !truncated
             && conflicts.is_empty()
             && goal.target_slots.iter().filter(|s| s.required).all(|s| {
@@ -1041,9 +1042,13 @@ fn ineligible_reason(view: &RelationView, goal: &GoalSpec) -> Option<&'static st
     None
 }
 const MAX_CONTEXT_BYTES: usize = 524_288;
+/// Every assertion of one polarity can contradict every one of the other, and the sides of a
+/// conflict always stay in the context, so only so many are listed.
+const MAX_CONFLICTS: usize = 64;
 /// A hub seed can touch more relations than one context holds. Relations outside every slot
 /// basis go first, then surplus basis relations (each slot keeps its first), last first; path
-/// steps and conflict sides always stay. `size` counts the context and its relation markers.
+/// steps and conflict sides always stay. What was unknown about a relation goes with it.
+/// `size` counts the context and its relation markers.
 /// The cut is disclosed as `truncated`, and a trimmed context makes no complete-goal claim.
 fn trim_context(context: &mut RelationContext, mut size: usize) -> Result<()> {
     let references = crate::answer::context::references(context);
@@ -1071,6 +1076,14 @@ fn trim_context(context: &mut RelationContext, mut size: usize) -> Result<()> {
             .iter()
             .flat_map(|c| c.relation_ids.iter().cloned()),
     );
+    // An unknown names its relation first.
+    let about = |unknown: &str| unknown.split_once(": ").map(|(id, _)| id.to_owned());
+    let mut unknown_bytes: BTreeMap<String, usize> = BTreeMap::new();
+    for unknown in &context.unknowns {
+        if let Some(id) = about(unknown) {
+            *unknown_bytes.entry(id).or_default() += canonical_bytes(unknown)?.len() + 1;
+        }
+    }
     let mut dropped = BTreeSet::new();
     for in_basis in [false, true] {
         for (relation, reference) in context.relations.iter().zip(&references).rev() {
@@ -1082,7 +1095,10 @@ fn trim_context(context: &mut RelationContext, mut size: usize) -> Result<()> {
                 continue;
             }
             size = size.saturating_sub(
-                canonical_bytes(relation)?.len() + canonical_bytes(reference)?.len() + 2,
+                canonical_bytes(relation)?.len()
+                    + canonical_bytes(reference)?.len()
+                    + 2
+                    + unknown_bytes.get(id).copied().unwrap_or_default(),
             );
             dropped.insert(id.clone());
         }
@@ -1090,6 +1106,9 @@ fn trim_context(context: &mut RelationContext, mut size: usize) -> Result<()> {
     context
         .relations
         .retain(|r| !dropped.contains(&r.relation_id));
+    context
+        .unknowns
+        .retain(|unknown| about(unknown).is_none_or(|id| !dropped.contains(&id)));
     for slot in &mut context.goal_coverage.slots {
         slot.coverage_basis.retain(|id| !dropped.contains(id));
     }
@@ -1156,7 +1175,8 @@ fn find_path(
     }
     Ok((None, cut))
 }
-fn detect_conflicts(relations: &[RelationView], goal: &GoalSpec) -> Vec<Conflict> {
+/// The first conflicts between these relations, and whether there are more.
+fn detect_conflicts(relations: &[RelationView], goal: &GoalSpec) -> (Vec<Conflict>, bool) {
     let mut conflicts = Vec::new();
     for (i, a) in relations.iter().enumerate() {
         for b in relations.iter().skip(i + 1) {
@@ -1188,6 +1208,9 @@ fn detect_conflicts(relations: &[RelationView], goal: &GoalSpec) -> Vec<Conflict
             if ends_before(a1, b0) || ends_before(b1, a0) {
                 continue;
             }
+            if conflicts.len() == MAX_CONFLICTS {
+                return (conflicts, true);
+            }
             let time_known = [a0, a1, b0, b1].iter().all(Option::is_some);
             let definite = time_known
                 && a.relation.condition.evaluate(&goal.facts) == Truth::True
@@ -1209,5 +1232,5 @@ fn detect_conflicts(relations: &[RelationView], goal: &GoalSpec) -> Vec<Conflict
             });
         }
     }
-    conflicts
+    (conflicts, false)
 }

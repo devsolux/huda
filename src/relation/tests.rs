@@ -1369,6 +1369,66 @@ fn hub_seed_context_is_trimmed_and_disclosed() {
             .all(|id| context.relations.iter().any(|r| &r.relation_id == id))
     );
 }
+#[test]
+fn many_conflicts_are_listed_up_to_a_bound_and_the_rest_is_disclosed() {
+    let mut f = Fixture::new();
+    f.admit(true);
+    let mut data = ExtractedData::default();
+    for i in 0..90 {
+        let mut relation = f.relation.clone();
+        if i % 2 == 1 {
+            relation.polarity = Polarity::Negative;
+        }
+        relation.valid_time = Some(ValidTime {
+            start: Some(i),
+            end: None,
+        });
+        data.assertions.push(StructuredAssertion {
+            anchor: format!("period-{i}"),
+            relation,
+            evidence: vec![],
+            epistemic_kind: EpistemicKind::Asserted,
+        });
+    }
+    let batch = f.batch("1", 0, true, data);
+    f.store.publish_source(&f.caller, batch).unwrap();
+    let goal = f.goal();
+    let context = f.store.query_goal(&f.caller, goal).unwrap();
+    assert_eq!(context.conflicts.len(), 64);
+    assert!(context.truncated);
+    assert!(!context.goal_coverage.goal_met);
+}
+#[test]
+fn what_is_unknown_about_a_trimmed_relation_goes_with_it() {
+    let mut f = Fixture::new();
+    f.admit(true);
+    let mut data = ExtractedData::default();
+    for i in 0..600 {
+        let mut relation = f.relation.clone();
+        // No end, so whether it holds at the time of the goal is undetermined.
+        relation.valid_time = Some(ValidTime {
+            start: Some(i),
+            end: None,
+        });
+        data.assertions.push(StructuredAssertion {
+            anchor: format!("period-{i}"),
+            relation,
+            evidence: vec![],
+            epistemic_kind: EpistemicKind::Asserted,
+        });
+    }
+    let batch = f.batch("1", 0, true, data);
+    f.store.publish_source(&f.caller, batch).unwrap();
+    let mut goal = f.goal();
+    goal.valid_at = Some(1_000);
+    let context = f.store.query_goal(&f.caller, goal).unwrap();
+    assert!(context.truncated);
+    assert!(!context.relations.is_empty() && context.relations.len() < 600);
+    assert_eq!(context.unknowns.len(), context.relations.len());
+    for (relation, unknown) in context.relations.iter().zip(&context.unknowns) {
+        assert!(unknown.starts_with(&relation.relation_id), "{unknown}");
+    }
+}
 struct BudgetedAnswerModel;
 impl LocalLlm for BudgetedAnswerModel {
     fn available(&self) -> bool {
