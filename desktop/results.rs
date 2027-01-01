@@ -487,8 +487,13 @@ impl Results {
             });
             return;
         }
+        // The relation that the graph has selected is shown wherever it is in the answer.
+        let chosen = rows
+            .iter()
+            .skip(MAX_ROWS)
+            .find(|row| selected == Some(row.id.as_str()));
         widgets::section(ui, None, |section| {
-            for row in rows.iter().take(MAX_ROWS) {
+            for row in rows.iter().take(MAX_ROWS).chain(chosen) {
                 section.row(|ui| {
                     relation_ui(ui, row);
                     let rect = ui.min_rect().expand(6.0);
@@ -508,9 +513,9 @@ impl Results {
                 });
             }
         });
-        if rows.len() > MAX_ROWS {
-            let more = rows.len() - MAX_ROWS;
-            widgets::label(ui, t.count(&m::RESULT_MORE, more, &[]));
+        let shown = MAX_ROWS + usize::from(chosen.is_some());
+        if rows.len() > shown {
+            widgets::label(ui, t.count(&m::RESULT_MORE, rows.len() - shown, &[]));
         }
         if value["truncated"] == true {
             widgets::notice(ui, Tone::Attention, t.get(&m::RESULT_PARTIAL));
@@ -928,6 +933,78 @@ mod tests {
             vec![egui::Event::PointerMoved(at), button(true)],
         );
         frame(context, results, vec![button(false)])
+    }
+
+    #[test]
+    fn the_commands_on_the_canvas_take_their_clicks_themselves() {
+        let context = egui::Context::default();
+        crate::theme::apply(&context);
+        context.enable_accesskit();
+        let mut results = Results::new();
+        results.set(Ok(crate::graph::fixture()));
+        results.view = View::Graph;
+        results.graph.select("entity:a");
+        let mut latest = None;
+        let mut tree = |results: &mut Results, events: Vec<egui::Event>| {
+            latest = frame(&context, results, events).1.or(latest.take());
+            latest.clone().unwrap()
+        };
+        for _ in 0..4 {
+            tree(&mut results, Vec::new());
+        }
+        // A click on the canvas itself takes the selection away.
+        let fit = centre_of(&tree(&mut results, Vec::new()), "Fit");
+        click(&context, &mut results, fit);
+        assert_eq!(results.graph.selection(), Some("entity:a"));
+
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let entity = "Project A, Project, 2 relations in this graph";
+        let from = centre_of(&tree(&mut results, Vec::new()), entity);
+        let to = from + vec2(40.0, 30.0);
+        tree(
+            &mut results,
+            vec![egui::Event::PointerMoved(from), button(from, true)],
+        );
+        tree(&mut results, vec![egui::Event::PointerMoved(to)]);
+        tree(&mut results, vec![button(to, false)]);
+        assert!(results.graph.is_pinned("entity:a"));
+        let rearrange = centre_of(&tree(&mut results, Vec::new()), "Rearrange");
+        click(&context, &mut results, rearrange);
+        assert!(!results.graph.is_pinned("entity:a"));
+    }
+
+    #[test]
+    fn a_relation_chosen_in_the_graph_is_in_the_list_wherever_the_answer_has_it() {
+        let context = egui::Context::default();
+        crate::theme::apply(&context);
+        context.enable_accesskit();
+        let mut value = explore("positive", "asserted", "active", false);
+        let relation = value["relations"][0].clone();
+        value["relations"] = (0..MAX_ROWS + 10)
+            .map(|i| {
+                let mut relation = relation.clone();
+                relation["relation_id"] = format!("relation:{i}").into();
+                relation
+            })
+            .collect();
+        let chosen = format!("relation:{}", MAX_ROWS + 5);
+        let mut results = Results::new();
+        results.set(Ok(value));
+        results.graph.select(&chosen);
+        results.scroll_to = Some(chosen);
+        let tree = frame(&context, &mut results, Vec::new()).1.unwrap();
+        assert_eq!(results.scroll_to, None, "the list went to the relation");
+        let more = "9 more; the JSON view holds them";
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.value() == Some(more))
+        );
     }
 
     #[test]

@@ -215,10 +215,7 @@ impl Model {
 
     /// An entity is read with what it is and how much of it this graph shows.
     fn name_entities(&mut self, t: &Locale) {
-        let mut counts = vec![0; self.nodes.len()];
-        for link in &self.links {
-            counts[link.party] += 1;
-        }
+        let counts = Vec::from_fn(self.nodes.len(), |node| self.degree(node));
         for (node, count) in self.nodes.iter_mut().zip(counts) {
             if node.kind == Kind::Entity {
                 let mut spoken = vec![node.spoken.clone()];
@@ -266,9 +263,13 @@ impl Model {
         near
     }
 
-    /// How many relations of this graph an entity is in.
+    /// How many relations of this graph an entity is in. One that it has two roles in is one.
     pub fn degree(&self, node: usize) -> usize {
-        self.links.iter().filter(|link| link.party == node).count()
+        let links = self.links.iter().filter(|link| link.party == node);
+        links
+            .map(|link| link.relation)
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 }
 
@@ -340,6 +341,27 @@ pub(crate) mod tests {
         );
         let lonely = model.find("entity:lonely").unwrap();
         assert_eq!(model.degree(lonely), 0, "a matching entity keeps its place");
+    }
+
+    #[test]
+    fn a_relation_that_an_entity_has_two_roles_in_counts_once() {
+        let a = || json!([party("entity:a")]);
+        let model = of(&json!({
+            "entities": [{"entity_id": "entity:a", "kind": "project", "labels": ["Project A"]}],
+            "relations": [relation(
+                "relation:self",
+                "core:DEPENDS_ON@1",
+                json!({"dependent": a(), "dependency": a()}),
+                "positive",
+            )],
+        }))
+        .unwrap();
+        let node = model.find("entity:a").unwrap();
+        assert_eq!(model.degree(node), 1);
+        assert_eq!(
+            model.nodes[node].spoken,
+            "Project A, Project, 1 relation in this graph"
+        );
     }
 
     #[test]

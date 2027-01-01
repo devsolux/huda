@@ -11,8 +11,9 @@ use crate::results;
 use crate::theme::{self, Palette};
 use crate::widgets;
 use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Key, Pos2, Rect, Role,
-    Scene, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, accesskit, vec2,
+    self, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Galley, Key, LayerId, Pos2, Rect,
+    Role, Scene, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, accesskit,
+    vec2,
 };
 use layout::Layout;
 use model::{Kind, Model};
@@ -270,7 +271,12 @@ impl Graph {
     fn commands_ui(&mut self, ui: &mut Ui, canvas: Rect) {
         let corner =
             Rect::from_min_size(canvas.min, vec2(canvas.width(), 28.0 + 20.0)).shrink(10.0);
+        // The canvas is a layer above the page, and its background takes every click. The commands
+        // need a layer as well, which comes after the canvas because it is made after it.
+        let layer = LayerId::new(ui.layer_id().order, ui.scope_id().with("graph_commands"));
+        ui.ctx().set_sublayer(ui.layer_id(), layer);
         let builder = UiBuilder::new()
+            .layer_id(layer)
             .max_rect(corner)
             .layout(widgets::from_end(ui.ctx()));
         let mut ui = ui.new_child(builder);
