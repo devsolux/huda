@@ -250,8 +250,13 @@ fn connect_cli(program: &Path, status: &Path, server: &Server, client: ClientId)
         vendor_cli::run(program, &["mcp", "remove", SERVER_NAME, "-s", "user"])?;
     }
     let added = add_with_cli(program, &server.command(), &server.args(client));
-    if added.is_ok() && holds_entry(format, status, server, client)? {
-        return Ok(());
+    if added.is_ok() {
+        if holds_entry(format, status, server, client)? {
+            return Ok(());
+        }
+        if !replaces {
+            return Err(vendor_cli::entry_elsewhere());
+        }
     }
     let restored = !replaces
         || status::server_command(format, &current).is_some_and(|command| {

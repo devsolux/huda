@@ -27,6 +27,15 @@ pub fn entry_lost() -> Error {
     )
 }
 
+/// The command added the entry, but not to the file that Huda reads, as when the client is set to
+/// keep its configuration in another folder.
+pub fn entry_elsewhere() -> Error {
+    Error::new(
+        "CLIENT_CLI_UNAVAILABLE",
+        "The client's own command reported success, but its entry is not in the file that Huda reads; the client may keep its configuration in another folder",
+    )
+}
+
 /// Waits at most `limit`, and kills what overruns it.
 fn status_within(mut command: Command, limit: Duration) -> Option<ExitStatus> {
     let mut child = command

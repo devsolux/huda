@@ -370,5 +370,6 @@
   "error.client.size": "Le fichier de ce client n’est pas un fichier ordinaire de taille raisonnable",
   "error.client.changed": "Le fichier de ce client a changé pendant sa modification, il n’a donc pas été touché. Réessayez",
   "error.client.command": "La propre commande du client est absente ou a échoué. Huda n’a rien modifié",
-  "error.client.command_half": "La propre commande du client a retiré l’ancienne entrée, puis n’a pas pu ajouter la nouvelle. Reconnectez-le ou collez la commande à la main"
+  "error.client.command_half": "La propre commande du client a retiré l’ancienne entrée, puis n’a pas pu ajouter la nouvelle. Reconnectez-le ou collez la commande à la main",
+  "error.client.command_elsewhere": "La propre commande du client a signalé une réussite, mais son entrée n’est pas dans le fichier que lit Huda. Le client garde peut-être sa configuration dans un autre dossier"
 }

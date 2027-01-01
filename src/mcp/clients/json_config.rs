@@ -39,15 +39,34 @@ fn entry_value(shape: JsonShape, entry: &ServerEntry) -> CstInputValue {
     CstInputValue::Object(fields)
 }
 
+/// The properties of an object that have this name. JSON permits a name more than once.
+fn named(object: &CstObject, name: &str) -> usize {
+    let names = object.properties().into_iter().filter_map(|p| p.name());
+    names
+        .filter(|found| found.decoded_value().is_ok_and(|found| found == name))
+        .count()
+}
+
+/// Refuses a file that has the servers, or this server, twice: an edit changes the first, and a
+/// client reads the last.
+fn require_one(config: &CstObject, shape: JsonShape, name: &str) -> Result<()> {
+    let servers = config.object_value(shape.servers);
+    if named(config, shape.servers) > 1 || servers.is_some_and(|all| named(&all, name) > 1) {
+        return Err(invalid_config());
+    }
+    Ok(())
+}
+
 /// The configuration with this server's entry set. A file that is not a JSON object with an
 /// object under the servers key is refused, and never replaced.
 pub fn with_server(current: &str, shape: JsonShape, entry: &ServerEntry) -> Result<String> {
     let (bom, text) = split_bom(current);
     let root = parse(text)?;
     // The `_or_set` forms would replace a value of another type, and the user's file with it.
-    let servers = root
-        .object_value_or_create()
-        .and_then(|config| config.object_value_or_create(shape.servers))
+    let config = root.object_value_or_create().ok_or_else(invalid_config)?;
+    require_one(&config, shape, entry.name)?;
+    let servers = config
+        .object_value_or_create(shape.servers)
         .ok_or_else(invalid_config)?;
     // A client lists names as written, so another spelling would show as a second server.
     for other in servers.properties() {
@@ -70,9 +89,12 @@ pub fn with_server(current: &str, shape: JsonShape, entry: &ServerEntry) -> Resu
 pub fn without_server(current: &str, shape: JsonShape, name: &str) -> Result<Option<String>> {
     let (bom, text) = split_bom(current);
     let root = parse(text)?;
-    let entry = root
-        .object_value()
-        .and_then(|config| config.object_value(shape.servers))
+    let Some(config) = root.object_value() else {
+        return Ok(None);
+    };
+    require_one(&config, shape, name)?;
+    let entry = config
+        .object_value(shape.servers)
         .and_then(|servers| servers.get(name));
     let Some(entry) = entry else {
         return Ok(None);
@@ -243,6 +265,20 @@ mod tests {
             r#"{ 'mcpServers': {} }"#,
         ] {
             let error = with_server(current, MCP_SERVERS, &entry(&[])).unwrap_err();
+            assert_eq!(error.code, "CLIENT_CONFIG_INVALID", "{current}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_has_the_servers_or_the_entry_twice_is_refused() {
+        // An edit would change the first, and the client reads the last.
+        for current in [
+            r#"{ "mcpServers": { "Huda": {} }, "mcpServers": { "b": {} } }"#,
+            r#"{ "mcpServers": { "Huda": {}, "Huda": { "command": "/moved/huda" } } }"#,
+        ] {
+            let error = with_server(current, MCP_SERVERS, &entry(&[])).unwrap_err();
+            assert_eq!(error.code, "CLIENT_CONFIG_INVALID", "{current}");
+            let error = without_server(current, MCP_SERVERS, "Huda").unwrap_err();
             assert_eq!(error.code, "CLIENT_CONFIG_INVALID", "{current}");
         }
     }

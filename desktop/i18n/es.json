@@ -370,5 +370,6 @@
   "error.client.size": "El archivo de este cliente no es un archivo normal de un tamaño razonable",
   "error.client.changed": "El archivo de este cliente ha cambiado mientras se editaba, así que no se ha tocado. Inténtalo de nuevo",
   "error.client.command": "El propio comando del cliente falta o ha fallado. Huda no ha cambiado nada",
-  "error.client.command_half": "El propio comando del cliente ha quitado la entrada antigua y después no ha podido añadir la nueva. Conéctalo de nuevo o pega el comando a mano"
+  "error.client.command_half": "El propio comando del cliente ha quitado la entrada antigua y después no ha podido añadir la nueva. Conéctalo de nuevo o pega el comando a mano",
+  "error.client.command_elsewhere": "El propio comando del cliente ha indicado que todo ha ido bien, pero su entrada no está en el archivo que lee Huda. Puede que el cliente guarde su configuración en otra carpeta"
 }

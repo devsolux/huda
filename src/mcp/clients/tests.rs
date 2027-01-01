@@ -453,12 +453,11 @@ mod own_command {
         let scratch = Scratch::new();
         let program = fake_claude(&scratch, "{}");
         let status = scratch.path(Place::Home(".claude.json"));
-        assert_eq!(
-            connect_cli(&program, &status, &scratch.server, ClientId::ClaudeCode)
-                .unwrap_err()
-                .code,
-            "CLIENT_CLI_UNAVAILABLE"
-        );
+        let error =
+            connect_cli(&program, &status, &scratch.server, ClientId::ClaudeCode).unwrap_err();
+        assert_eq!(error.code, "CLIENT_CLI_UNAVAILABLE");
+        // The entry may be in another folder, as with `CLAUDE_CONFIG_DIR`.
+        assert!(!error.message.contains("nothing was changed"));
     }
 
     #[test]

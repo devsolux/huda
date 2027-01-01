@@ -359,5 +359,6 @@
   "error.client.size": "Die Datei dieses Clients ist keine gewöhnliche Datei von sinnvoller Größe",
   "error.client.changed": "Die Datei dieses Clients hat sich währenddessen geändert und wurde deshalb in Ruhe gelassen. Versuche es noch einmal",
   "error.client.command": "Der eigene Befehl des Clients fehlt oder ist fehlgeschlagen. Huda hat nichts geändert",
-  "error.client.command_half": "Der eigene Befehl des Clients hat den alten Eintrag entfernt und konnte den neuen dann nicht hinzufügen. Verbinde ihn noch einmal oder füge den Befehl von Hand ein"
+  "error.client.command_half": "Der eigene Befehl des Clients hat den alten Eintrag entfernt und konnte den neuen dann nicht hinzufügen. Verbinde ihn noch einmal oder füge den Befehl von Hand ein",
+  "error.client.command_elsewhere": "Der eigene Befehl des Clients hat Erfolg gemeldet, aber sein Eintrag ist nicht in der Datei, die Huda liest. Vielleicht liegt die Konfiguration des Clients in einem anderen Ordner"
 }

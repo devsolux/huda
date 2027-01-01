@@ -432,4 +432,5 @@ known! {
     "error.client.changed" = "This client's file changed while it was being edited, so it was left alone; try again";
     "error.client.command" = "The client's own command is missing or failed; nothing was changed by Huda";
     "error.client.command_half" = "The client's own command removed the old entry and then failed to add the new one; connect again, or paste the command by hand";
+    "error.client.command_elsewhere" = "The client's own command reported success, but its entry is not in the file that Huda reads; the client may keep its configuration in another folder";
 }

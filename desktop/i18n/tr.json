@@ -359,5 +359,6 @@
   "error.client.size": "Bu istemcinin dosyası makul boyutta sıradan bir dosya değil",
   "error.client.changed": "Bu istemcinin dosyası düzenlenirken değişti, bu yüzden ona dokunulmadı. Yeniden dene",
   "error.client.command": "İstemcinin kendi komutu yok veya başarısız oldu. Huda hiçbir şeyi değiştirmedi",
-  "error.client.command_half": "İstemcinin kendi komutu eski kaydı kaldırdı, sonra yenisini ekleyemedi. Yeniden bağla veya komutu elle yapıştır"
+  "error.client.command_half": "İstemcinin kendi komutu eski kaydı kaldırdı, sonra yenisini ekleyemedi. Yeniden bağla veya komutu elle yapıştır",
+  "error.client.command_elsewhere": "İstemcinin kendi komutu başarı bildirdi, ama kaydı Huda’nın okuduğu dosyada yok. İstemci yapılandırmasını başka bir klasörde tutuyor olabilir"
 }
