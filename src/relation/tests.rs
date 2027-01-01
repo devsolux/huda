@@ -653,6 +653,28 @@ fn an_entity_reads_as_its_name_and_not_as_an_alias() {
     assert_eq!(item, ["photosynthesis", "Q11982"]);
 }
 #[test]
+fn a_seed_matches_in_any_case_in_every_language() {
+    let mut f = Fixture::new();
+    f.entity("austria", "Österreich");
+    let request = f.request("manual");
+    f.store.assert_relation(&f.caller, request).unwrap();
+    let mut state = |question: &str| {
+        let goal = f.goal_for(question);
+        let context = f.store.query_goal(&f.caller, goal).unwrap();
+        context.goal_coverage.slots[0].state.clone()
+    };
+    let related = "Explain the relationships between österreich and Project A";
+    assert_eq!(state(related), super::query::CoverageState::Partial);
+    f.entity("overview-1", "Übersicht");
+    f.entity("overview-2", "übersicht");
+    let goal = f.goal_for("What does Übersicht depend on?");
+    let context = f.store.query_goal(&f.caller, goal).unwrap();
+    assert_eq!(
+        context.goal_coverage.slots[0].state,
+        super::query::CoverageState::Ambiguous
+    );
+}
+#[test]
 fn cancelling_a_job_keeps_its_committed_source_report() {
     let mut f = Fixture::new();
     let epoch = f.store.epochs().unwrap().policy;
@@ -1971,6 +1993,15 @@ fn a_year_in_a_name_is_not_a_time() {
     for dated in ["on 2019-05-01?", "since 2019, or later?", "(2019)?"] {
         let found = unknowns(&format!("What did Kernel depend on {dated}"));
         assert!(found[0].contains("names 2019;"), "{dated}");
+    }
+    // Not every language writes ASCII punctuation beside it.
+    for (question, year) in [
+        ("What did Kernel depend on in 2018–2020?", "2018"),
+        ("What did Kernel depend on in “2019”?", "2019"),
+        ("على ماذا اعتمد Kernel في 2019؟", "2019"),
+    ] {
+        let found = unknowns(question);
+        assert!(found[0].contains(&format!("names {year};")), "{question}");
     }
 }
 #[test]

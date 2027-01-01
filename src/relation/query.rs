@@ -638,13 +638,15 @@ impl Store {
         let mut ambiguous = BTreeSet::new();
         let mut resolved = BTreeMap::new();
         for seed in &mut goal.seeds {
+            // As the question was read: a name matches in any case, in every language.
+            let wanted = seed.label.to_lowercase();
             let candidates: Vec<_> = snapshot
                 .entities
                 .iter()
                 .filter(|e| {
                     seed.entity_id.as_ref().map_or_else(
                         || {
-                            e.labels.iter().any(|l| l.eq_ignore_ascii_case(&seed.label))
+                            e.labels.iter().any(|l| l.to_lowercase() == wanted)
                                 || e.canonical_key == seed.label
                         },
                         |id| &e.entity_id == id,

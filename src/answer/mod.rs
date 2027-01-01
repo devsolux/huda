@@ -134,7 +134,7 @@ fn unapplied_time(question: &str, goal: &GoalSpec) -> Option<String> {
     // A number from 1800 to 2099 that starts a word (`2019`, `2019-05-01`) and is no part of a
     // seed's name. It may still be a count, so the text does not claim that it is a year.
     let year = question
-        .split(|c: char| c.is_whitespace() || c.is_ascii_punctuation() && c != '-')
+        .split(|c: char| c != '-' && !c.is_alphanumeric())
         .map(|word| word.split('-').next().unwrap_or_default())
         .find(|word| {
             word.len() == 4
