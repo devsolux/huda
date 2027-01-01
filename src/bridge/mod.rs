@@ -5,7 +5,7 @@ use crate::acquisition::admission::{Capture, ExtractedData, SourceBatch};
 use crate::acquisition::expand::JobView;
 use crate::api::App;
 use crate::error::{Error, Result, require};
-use crate::relation::*;
+use crate::relation::{publish::source_policy, *};
 use crate::storage::{Store, audit, tick};
 use rusqlite::{OptionalExtension, params};
 use schemars::JsonSchema;
@@ -299,9 +299,10 @@ impl App {
                     let content = source_text(&result)?;
                     let (entities, types) = {
                         let mut store = app.store()?;
+                        let (policy, _) = source_policy(&store.conn, &config.source_key)?;
                         (
                             store.scope_entities(&caller, &config.scope)?,
-                            store.list_types(&caller)?,
+                            store.extraction_types(&caller, &policy.allowed_types)?,
                         )
                     };
                     (

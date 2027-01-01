@@ -1593,6 +1593,82 @@ fn principal_preflight_refuses_before_any_secret_is_issued() {
         .check_new_principal(&f.caller, &request("reader", "read", epoch))
         .unwrap();
 }
+/// Remembers the types it was offered and states nothing.
+struct RecordingModel(std::sync::Mutex<Vec<RelationType>>);
+impl LocalLlm for RecordingModel {
+    fn available(&self) -> bool {
+        true
+    }
+    fn generate(&self, _purpose: ModelUse, input: &Value) -> Result<Value> {
+        // The bound of the real adapter.
+        assert!(serde_json::to_vec(input).unwrap().len() <= 524_288);
+        *self.0.lock().unwrap() = serde_json::from_value(input["registered_types"].clone())?;
+        Ok(json!({}))
+    }
+}
+#[test]
+fn a_model_is_offered_what_the_source_may_publish_however_large_the_registry_is() {
+    let mut f = Fixture::new();
+    let mut ty = f.store.list_types(&f.caller).unwrap().remove(0);
+    for number in 0..1200 {
+        ty.name = format!("wikidata:P{number}");
+        let body = serde_json::to_string(&ty).unwrap();
+        f.store
+            .conn
+            .execute(
+                "INSERT INTO relation_types VALUES(?1,1,?2,1)",
+                [&ty.name, &body],
+            )
+            .unwrap();
+    }
+    let admit = |f: &mut Fixture, types: &[&str]| {
+        let policy = SourcePolicy {
+            source_key: "source-json".into(),
+            scope: "local".into(),
+            allowed_actors: ["owner".into()].into(),
+            allowed_types: types.iter().copied().map(Into::into).collect(),
+            entity_namespaces: ["demo".into()].into(),
+            auto_admit_structured: false,
+            auto_admit_semantic: false,
+        };
+        let request = AdmitSourceRequest {
+            policy,
+            expected_policy_epoch: f.store.epochs().unwrap().policy,
+        };
+        f.store.admit_source(&f.caller, request).unwrap();
+    };
+    // Every admitted type is offered, also when there are more than room for core types.
+    let many: Vec<_> = (0..128).map(|n| format!("wikidata:P{n}@1")).collect();
+    let many: Vec<_> = many.iter().map(String::as_str).collect();
+    admit(&mut f, &many);
+    let admitted = many.iter().copied().map(Into::into).collect();
+    let offered = f.store.extraction_types(&f.caller, &admitted).unwrap();
+    assert_eq!(offered.len(), 128);
+
+    admit(&mut f, &["wikidata:P7@1"]);
+    let epoch = f.store.epochs().unwrap().policy;
+    let model = std::sync::Arc::new(RecordingModel(Default::default()));
+    let app = crate::api::App::new(f.store, model.clone());
+    let input = json!({
+        "source_key": "source-json", "revision": "1", "expected_generation": 0,
+        "extraction_scope_key": "text", "idempotency_key": "text", "expected_policy_epoch": epoch,
+        "payload": {"format": "text", "text": "Nothing."},
+    });
+    let job = app.dispatch(&f.caller, "ingest_source", input).unwrap();
+    let request = json!({"job_id": job["job_id"]});
+    let done = loop {
+        let job = app.dispatch(&f.caller, "get_job", request.clone()).unwrap();
+        if !matches!(job["state"].as_str(), Some("queued" | "running")) {
+            break job;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert_eq!(done["state"], "completed", "{done}");
+    let offered: Vec<_> = model.0.lock().unwrap().iter().map(|ty| ty.key()).collect();
+    assert_eq!(offered[0], "wikidata:P7@1");
+    assert!(offered.contains(&"core:DEPENDS_ON@1".into()));
+    assert!(offered[1..].iter().all(|key| key.starts_with("core:")));
+}
 struct OversizedInputModel;
 impl LocalLlm for OversizedInputModel {
     fn available(&self) -> bool {

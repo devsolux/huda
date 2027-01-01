@@ -9,7 +9,7 @@ use crate::acquisition::{
 };
 use crate::answer::{self, AskRequest, AskResponse, ExpansionMode, llm::LocalLlm};
 use crate::error::{Error, Result, require};
-use crate::relation::{query::*, *};
+use crate::relation::{publish::source_policy, query::*, *};
 use crate::runtime::auth::OsSecrets;
 use crate::storage::Store;
 use rusqlite::{OptionalExtension, params};
@@ -358,9 +358,10 @@ impl App {
                     SourcePayload::Text { text } | SourcePayload::Markdown { text } => {
                         let (entities, types) = {
                             let mut store = app.store()?;
+                            let (policy, _) = source_policy(&store.conn, &request.source_key)?;
                             (
                                 store.scope_entities(&caller, &source_scope)?,
-                                store.list_types(&caller)?,
+                                store.extraction_types(&caller, &policy.allowed_types)?,
                             )
                         };
                         (

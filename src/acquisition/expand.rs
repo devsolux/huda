@@ -381,7 +381,7 @@ pub(crate) fn run(
                     let mut store = app.store()?;
                     (
                         store.scope_entities(&caller, &scope)?,
-                        store.list_types(&caller)?,
+                        store.extraction_types(&caller, &policy.semantic_types)?,
                     )
                 };
                 let data =

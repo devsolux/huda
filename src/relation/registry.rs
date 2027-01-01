@@ -222,6 +222,23 @@ impl Store {
             .map(|s| serde_json::from_str(s).map_err(Into::into))
             .collect()
     }
+    /// The types to offer a model that reads a source: every one that the source may publish,
+    /// which its policy bounds, and core types while there are fewer than 64. The registry can hold
+    /// many more than fit into a prompt, and a statement of any other type is only a proposal.
+    pub(crate) fn extraction_types(
+        &self,
+        caller: &Caller,
+        admitted: &BTreeSet<String>,
+    ) -> Result<Vec<RelationType>> {
+        let (mut types, others): (Vec<_>, Vec<_>) = self
+            .list_types(caller)?
+            .into_iter()
+            .partition(|ty| admitted.contains(&ty.key()));
+        let room = 64usize.saturating_sub(types.len());
+        let core = others.into_iter().filter(|ty| ty.name.starts_with("core:"));
+        types.extend(core.take(room));
+        Ok(types)
+    }
     pub fn register_type(
         &mut self,
         caller: &Caller,

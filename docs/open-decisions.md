@@ -56,19 +56,6 @@ waits for a maintainer decision. Nothing here is a qualified result.
 - **Recommendation:** the nonce file, implemented together with the outstanding native Windows
   pipe qualification.
 
-## 6. Relation types in model prompts
-
-- **Evidence:** semantic extraction sends every registered relation type to the local model
-  (`src/acquisition/text.rs`). Provider auto-registration adds up to 16 types per Wikidata
-  capture. Once the registry passes roughly 800 types, extraction exceeds the 512 KiB model
-  input budget and fails with `LIMIT_EXCEEDED`. Question parsing already falls back to the
-  deterministic parser in that case.
-- **Options:**
-  - Send only the source policy's admitted types plus the core types, capped at about 64.
-  - Paginate `list_relation_types` and send a ranked subset.
-- **Recommendation:** the admitted types. Admission already defines which types a source may
-  publish.
-
 ## 9. MCP clients that open with `initialize`
 
 - **Evidence:** measured on 2026-11-06 in a disposable home and profile. Claude Code 2.1.282

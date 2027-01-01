@@ -10,7 +10,7 @@
 
 `answer/` interprets once, compiles one authorized context, calls the single configured local model and validates markers/status outside it. The deterministic no-model fallback recognizes a limited set of English question patterns and exact visible labels; other languages require model/gold qualification. A failed local model is not replaced by a remote service or a fake answer.
 
-`acquisition/expand.rs` consumes the existing typed goal and Query Core needs. `providers/wikimedia.rs` owns only fixed read/discover/capture operations. `structured.rs` and `text.rs` produce the same typed proposals. `publish.rs` remains the only semantic writer. Provider property registration is restricted to separately authorized `wikidata:P…` versions and never creates core mappings, identity merges or inference rules.
+`acquisition/expand.rs` consumes the existing typed goal and Query Core needs. `providers/wikimedia.rs` owns only fixed read/discover/capture operations. `structured.rs` and `text.rs` produce the same typed proposals. For text, the model is offered the types that the source may publish and core types, not the whole registry, which can outgrow its input bound. `publish.rs` remains the only semantic writer. Provider property registration is restricted to separately authorized `wikidata:P…` versions and never creates core mappings, identity merges or inference rules.
 
 `bridge/` captures only explicitly configured MCP reads, through the same admission/source batch. `mcp/`, `api/rest.rs` and the native desktop contain protocol/UI adaptation, not a second query, consent, answer or publication implementation.
 
