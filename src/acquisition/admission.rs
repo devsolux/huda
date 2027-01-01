@@ -245,6 +245,14 @@ pub(crate) struct SourceBatch {
     pub provider_properties: Vec<super::providers::PropertyMetadata>,
     pub raw_proposals: Vec<(String, serde_json::Value)>,
 }
+impl SourceBatch {
+    /// Whether a model, a provider or a connector stated what is in `data`. The caller cannot
+    /// correct it, so one wrong statement must not cost them the others. An explicit import is
+    /// the caller's own: it is published as a whole or not at all.
+    pub(crate) fn stated_by_others(&self) -> bool {
+        self.semantic || self.capture.provider_id.is_some() || self.origin_kind == "mcp_capture"
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ImportResult {
     pub source_key: String,

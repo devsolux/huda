@@ -69,19 +69,6 @@ waits for a maintainer decision. Nothing here is a qualified result.
 - **Recommendation:** the admitted types. Admission already defines which types a source may
   publish.
 
-## 7. One invalid assertion in a batch
-
-- **Evidence:** in `publish_source`, a normalization or evidence error other than `TYPE_UNKNOWN`
-  (cardinality, undeclared role, kind mismatch, an entity not labelled in scope) fails the
-  whole batch. Statements of a type the source does not admit are stored as proposals with
-  their raw JSON, bounded only by the batch size.
-- **Options:**
-  - Record each invalid assertion as a bounded `invalid_assertion` proposal (error code and
-    hash, not the payload) and publish the rest.
-  - Keep the all-or-nothing rule, which is easier to audit.
-- **Recommendation:** bounded proposals for model and provider batches, and all-or-nothing for
-  explicit JSON imports.
-
 ## 8. Entities from sources that publish only proposals
 
 - **Evidence:** `publish_source` inserts a batch's entities and labels before admission is

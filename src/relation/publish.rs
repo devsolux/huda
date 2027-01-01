@@ -371,8 +371,8 @@ impl Store {
         } else {
             policy.auto_admit_structured
         };
-        // A raw proposal, or a type that is unknown or not admitted, means the scope was not
-        // wholly read. A refresh that waits for review was read: its statement is known.
+        // A raw proposal, an invalid assertion, or a type that is unknown or not admitted, means
+        // the scope was not wholly read. A refresh that waits for review was read: its statement is known.
         let mut fully_enumerated = batch.raw_proposals.is_empty();
         let mut retained = BTreeSet::new();
         let mut affected = BTreeSet::new();
@@ -411,8 +411,28 @@ impl Store {
                 proposals.add(reason, &serde_json::to_value(assertion)?)?;
                 continue;
             }
-            let (relation, relation_id) = normalized?;
-            validate_evidence(&tx, caller, &policy.scope, &assertion.evidence)?;
+            let valid = normalized.and_then(|relation| {
+                validate_evidence(&tx, caller, &policy.scope, &assertion.evidence)?;
+                Ok(relation)
+            });
+            if let Err(error) = &valid
+                && matches!(
+                    error.code.as_str(),
+                    "INVALID_INPUT" | "LIMIT_EXCEEDED" | "NOT_FOUND"
+                )
+                && batch.stated_by_others()
+            {
+                // What it says stays in the capture; only what is wrong with it is kept here.
+                let payload = serde_json::json!({
+                    "code": error.code,
+                    "message": error.message,
+                    "assertion_sha256": sha256_hex(&canonical_bytes(assertion)?),
+                });
+                fully_enumerated = false;
+                proposals.add("invalid_assertion", &payload)?;
+                continue;
+            }
+            let (relation, relation_id) = valid?;
             let assertion_id = stable_id(
                 "assert",
                 &(

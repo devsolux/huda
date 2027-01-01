@@ -2117,6 +2117,66 @@ fn content_captured_again_is_published_but_not_stored_again() {
     assert_eq!(latest.payload, serde_json::to_value(f.data()).unwrap());
 }
 #[test]
+fn one_invalid_statement_costs_a_model_or_connector_batch_only_that_statement() {
+    let mut f = Fixture::new();
+    f.admit(true);
+    let good = f.data().assertions.remove(0);
+    let broken = |anchor: &str, change: &dyn Fn(&mut StructuredAssertion)| {
+        let mut assertion = good.clone();
+        assertion.anchor = anchor.into();
+        change(&mut assertion);
+        assertion
+    };
+    let mut data = f.data();
+    data.assertions.insert(
+        0,
+        broken("role missing", &|a| {
+            a.relation.roles.remove("dependency");
+        }),
+    );
+    data.assertions.push(broken("entity unknown", &|a| {
+        let value = RoleValue::Entity {
+            entity_id: "ent_unknown".into(),
+        };
+        a.relation.roles.insert("dependency".into(), vec![value]);
+    }));
+    data.assertions.push(broken("evidence unknown", &|a| {
+        a.evidence = vec![Evidence {
+            source_revision: "source-json@9".into(),
+            locator: "line 1".into(),
+            sha256: "0".repeat(64),
+            approximate: false,
+        }];
+    }));
+    // The caller's own import is published as a whole or not at all.
+    let batch = f.batch("1", 0, true, data.clone());
+    let error = f.store.publish_source(&f.caller, batch).unwrap_err();
+    assert_eq!(error.code, "INVALID_INPUT");
+    assert!(f.store.proposals(&f.caller).unwrap()["proposals"] == json!([]));
+
+    // An earlier statement of the same scope stays: the scope was not wholly read.
+    let mut earlier = f.data();
+    earlier.assertions[0].anchor = "earlier".into();
+    let batch = f.batch("0", 0, true, earlier);
+    f.store.publish_source(&f.caller, batch).unwrap();
+    let mut batch = f.batch("1", 1, true, data);
+    batch.origin_kind = "mcp_capture".into();
+    let result = f.store.publish_source(&f.caller, batch).unwrap();
+    assert_eq!((result.published.len(), result.proposal_ids.len()), (1, 3));
+    assert!(result.withdrawn_assertion_ids.is_empty());
+    let listed = f.store.proposals(&f.caller).unwrap();
+    let mut codes = Vec::new();
+    for proposal in listed["proposals"].as_array().unwrap() {
+        assert_eq!(proposal["reason"], "invalid_assertion");
+        let payload = proposal["payload"].as_object().unwrap();
+        assert_eq!(payload.len(), 3);
+        assert_eq!(payload["assertion_sha256"].as_str().unwrap().len(), 64);
+        codes.push(payload["code"].as_str().unwrap().to_owned());
+    }
+    codes.sort();
+    assert_eq!(codes, ["INVALID_INPUT", "INVALID_INPUT", "NOT_FOUND"]);
+}
+#[test]
 fn what_an_actor_publishes_counts_toward_its_quota_and_an_admin_can_raise_it() {
     let mut f = Fixture::new();
     f.admit(true);
