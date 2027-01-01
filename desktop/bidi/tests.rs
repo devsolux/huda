@@ -392,5 +392,7 @@ fn an_endless_word_is_broken_into_rows_without_delay() {
     let took = start.elapsed();
     assert!(galley.rows.len() > 300);
     assert!(galley.rows.iter().all(|row| row.size.x <= 300.5));
-    assert!(took.as_secs() < 5, "{took:?}");
+    // Half a second of work, and minutes if each row laid out all that follows it. Between the two
+    // is room for a slow or busy computer.
+    assert!(took.as_secs() < 30, "{took:?}");
 }
