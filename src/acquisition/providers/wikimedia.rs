@@ -638,19 +638,16 @@ mod tests {
     #[test]
     fn a_silent_server_is_a_timeout_and_a_closed_port_is_not() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_millis(100))
-            .build()
-            .unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
-        let code = |url: &str| {
-            let error = client.get(url).send().unwrap_err();
+        let code = |limit| {
+            let client = Client::builder().no_proxy().timeout(limit).build().unwrap();
+            let error = client.get(&url).send().unwrap_err();
             unanswered(error.is_timeout()).code
         };
-        assert_eq!(code(&url), "DEADLINE_EXCEEDED");
+        assert_eq!(code(Duration::from_millis(100)), "DEADLINE_EXCEEDED");
         drop(listener);
-        assert_eq!(code(&url), "NETWORK_ERROR");
+        // Windows tries a closed port again for about two seconds before it says so.
+        assert_eq!(code(Duration::from_secs(20)), "NETWORK_ERROR");
     }
     #[test]
     fn a_term_starts_only_when_its_worst_case_fits() {
