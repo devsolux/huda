@@ -28,6 +28,7 @@ pub struct App {
     pub(crate) model: Arc<dyn LocalLlm>,
     pub(crate) wikimedia: Arc<crate::acquisition::providers::wikimedia::Wikimedia>,
     active_jobs: Arc<AtomicUsize>,
+    active_requests: Arc<AtomicUsize>,
     activity: Arc<AtomicU64>,
     cancellations: Arc<Mutex<BTreeMap<String, Arc<AtomicBool>>>>,
     /// Serializes credential issuance without holding the store across an OS secret prompt.
@@ -57,6 +58,21 @@ impl Drop for JobSlot {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
+/// A request of any transport, from its start until its answer is there.
+struct ActiveRequest<'a>(&'a App);
+impl<'a> ActiveRequest<'a> {
+    fn new(app: &'a App) -> Self {
+        app.active_requests.fetch_add(1, Ordering::AcqRel);
+        Self(app)
+    }
+}
+impl Drop for ActiveRequest<'_> {
+    fn drop(&mut self) {
+        // In this order, so a Core never looks idle since the request began.
+        self.0.activity.store(now_ms(), Ordering::Release);
+        self.0.active_requests.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 impl App {
     pub fn new(store: Store, model: Arc<dyn LocalLlm>) -> Self {
         let wikimedia =
@@ -66,6 +82,7 @@ impl App {
             model,
             wikimedia: Arc::new(wikimedia),
             active_jobs: Arc::new(AtomicUsize::new(0)),
+            active_requests: Arc::new(AtomicUsize::new(0)),
             activity: Arc::new(AtomicU64::new(now_ms())),
             cancellations: Arc::new(Mutex::new(BTreeMap::new())),
             issuing: Arc::new(Mutex::new(())),
@@ -97,9 +114,12 @@ impl App {
     pub fn running_jobs(&self) -> usize {
         self.active_jobs.load(Ordering::Acquire)
     }
+    pub fn running_requests(&self) -> usize {
+        self.active_requests.load(Ordering::Acquire)
+    }
     pub fn dispatch(&self, caller: &Caller, method: &str, input: Value) -> Result<Value> {
         caller.check()?;
-        self.activity.store(now_ms(), Ordering::Release);
+        let _active = ActiveRequest::new(self);
         // Deserializing a transport payload never creates a Caller or grants permissions.
         match method {
             "status" => {

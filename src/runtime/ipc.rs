@@ -280,14 +280,15 @@ impl Client {
             "Start huda core before using this client",
         )?;
         check_cancelled(cancelled)?;
-        let mut child = super::helper::command()?
-            .arg("--profile")
+        let mut core = super::helper::command()?;
+        core.arg("--profile")
             .arg(self.profile.directory())
             .args(["core", "--idle-seconds", "300"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()?;
+            .stderr(std::process::Stdio::null());
+        outlive_this_client(&mut core);
+        let mut child = core.spawn()?;
         let result = self.wait_until_ready(&mut child, cancelled);
         // Reap our child; never kill a shared Core just because this client closes.
         std::thread::spawn(move || {
@@ -328,6 +329,16 @@ impl Client {
             },
         ))
     }
+}
+
+/// Every client of the profile shares the Core, so what ends this client must not end it as well:
+/// Ctrl+C in its terminal, or an MCP host that ends its server's process group. Windows needs no
+/// more than the helper's own flags, which give the Core no console to share.
+fn outlive_this_client(core: &mut std::process::Command) {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(core, 0);
+    #[cfg(not(unix))]
+    let _ = core;
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<()> {
@@ -391,6 +402,7 @@ pub fn serve_announced(
                 if idle_seconds > 0
                     && clients.load(Ordering::Acquire) == 0
                     && app.running_jobs() == 0
+                    && app.running_requests() == 0
                     && now_ms().saturating_sub(app.last_activity())
                         > idle_seconds.saturating_mul(1000)
                 {
@@ -723,6 +735,68 @@ mod serve_tests {
         server.join().unwrap().unwrap();
         assert!(!profile.socket().exists());
         assert_eq!(Store::open(profile).unwrap().epochs().unwrap().policy, 1);
+    }
+
+    /// Answers only once it may, as a slow local model does.
+    struct WaitingModel(Arc<AtomicBool>);
+    impl crate::answer::llm::LocalLlm for WaitingModel {
+        fn available(&self) -> bool {
+            true
+        }
+        fn generate(&self, _: crate::answer::llm::ModelUse, _: &Value) -> Result<Value> {
+            while !self.0.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(Error::new("MODEL_UNAVAILABLE", "No answer"))
+        }
+    }
+
+    #[test]
+    fn a_core_does_not_retire_while_it_answers_a_request_of_another_transport() {
+        let temporary = tempfile::tempdir().unwrap();
+        let profile = Profile::new(temporary.path().join("profile")).unwrap();
+        let mut store = Store::open(profile.clone()).unwrap();
+        let (owner, mcp) = ("a".repeat(64), "b".repeat(64));
+        store.bootstrap_credentials(&owner, &mcp).unwrap();
+        let caller = store.authenticate(&owner).unwrap();
+        let may_answer = Arc::new(AtomicBool::new(false));
+        let app = App::new(store, Arc::new(WaitingModel(may_answer.clone())));
+        // REST calls the shared handlers directly, so the private transport sees no client.
+        let asking = {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                app.dispatch(&caller, "ask_huda", json!({"question": "What is known?"}))
+            })
+        };
+        while app.running_requests() == 0 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let server =
+            std::thread::spawn(move || serve(app, profile, 1, Arc::new(AtomicBool::new(false))));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!server.is_finished(), "the request still runs");
+        may_answer.store(true, Ordering::Release);
+        asking.join().unwrap().unwrap();
+        // The idle time starts when the answer is there, and then it ends the Core.
+        server.join().unwrap().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_core_started_on_demand_is_not_in_the_process_group_of_its_client() {
+        let group = |id| unsafe { libc::getpgid(id) };
+        // `cat` waits for its input, which ends with the test.
+        let mut core = std::process::Command::new("cat");
+        core.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null());
+        outlive_this_client(&mut core);
+        let mut child = core.spawn().unwrap();
+        let id = i32::try_from(child.id()).unwrap();
+        let groups = (group(id), group(0));
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(groups.0, id);
+        assert_ne!(groups.0, groups.1);
     }
 
     #[test]
