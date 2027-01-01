@@ -89,7 +89,8 @@ not the shared Core or unrelated jobs; Quit Huda and Core ends both. One desktop
 `desktop.lock` (an OS lease that is independent of the Core's `core.lock`), a second manual
 launch writes the empty `desktop.activate` marker and exits, and the running desktop consumes
 the marker within about a second and shows its window. A second `--background` launch exits
-without activating anything. The lease is released by the OS when the process ends.
+without activating anything. macOS starts no second process when Huda is opened in the Dock, the Finder or
+Spotlight; the running desktop gets the system's reopen event and shows its window. The lease is released by the OS when the process ends.
 
 **Language.** Settings › Language is Automatic until a person chooses a language. Automatic reads the
 system's preferred languages at launch and about once a second after it, takes the first one Huda has,

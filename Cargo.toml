@@ -23,7 +23,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["os-secrets"]
-desktop = ["dep:eframe", "dep:auto-launch", "dep:tray-icon", "dep:sys-locale", "dep:icu_locale_core", "dep:icu_plurals", "dep:icu_decimal", "dep:unicode-bidi", "dep:pulldown-cmark", "dep:serde", "dep:serde_json", "os-secrets"]
+desktop = ["dep:eframe", "dep:auto-launch", "dep:tray-icon", "dep:sys-locale", "dep:icu_locale_core", "dep:icu_plurals", "dep:icu_decimal", "dep:unicode-bidi", "dep:objc2", "dep:pulldown-cmark", "dep:serde", "dep:serde_json", "os-secrets"]
 rest = ["dep:httparse", "os-secrets"]
 os-secrets = ["dep:keyring"]
 code-adapter = ["dep:anyhow", "dep:tree-sitter", "dep:tree-sitter-typescript", "dep:tree-sitter-javascript", "dep:tree-sitter-go", "dep:tree-sitter-python", "dep:tree-sitter-rust", "dep:tree-sitter-java", "dep:tree-sitter-c", "dep:tree-sitter-cpp", "dep:tree-sitter-html", "dep:tree-sitter-css", "dep:tree-sitter-c-sharp", "dep:tree-sitter-kotlin-ng", "dep:tree-sitter-ruby", "dep:tree-sitter-php", "dep:tree-sitter-swift", "dep:tree-sitter-dart-orchard", "dep:tree-sitter-md", "dep:tree-sitter-bash", "dep:tree-sitter-json"]
@@ -83,6 +83,9 @@ unicode-bidi = { version = "=0.3.18", optional = true }
 pulldown-cmark = { version = "=0.13.6", default-features = false, optional = true }
 serde = { version = "=1.0.230", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.158", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "=0.6.5", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [

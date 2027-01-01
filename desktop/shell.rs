@@ -21,6 +21,8 @@ pub enum Action {
 }
 pub struct Tray {
     _icon: TrayIcon,
+    #[cfg(target_os = "macos")]
+    _reopen: reopen::Reopen,
     events: Receiver<Action>,
     show: MenuItem,
     ask: MenuItem,
@@ -68,6 +70,8 @@ impl Tray {
                 )
             })?;
         let (sender, events) = mpsc::sync_channel(32);
+        #[cfg(target_os = "macos")]
+        let reopen = reopen::Reopen::new(context.clone(), sender.clone());
         let wake = context.clone();
         let tray_sender = sender.clone();
         TrayIconEvent::set_event_handler(Some(move |event| {
@@ -102,6 +106,8 @@ impl Tray {
         })));
         Ok(Self {
             _icon: icon,
+            #[cfg(target_os = "macos")]
+            _reopen: reopen,
             events,
             show,
             ask,
@@ -130,6 +136,115 @@ impl Drop for Tray {
     fn drop(&mut self) {
         TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
         MenuEvent::set_event_handler(None);
+    }
+}
+
+/// macOS starts no second process for an app that runs. Opening Huda in the Dock, the Finder or
+/// Spotlight sends this event instead, and AppKit's own answer leaves a hidden window hidden.
+#[cfg(target_os = "macos")]
+mod reopen {
+    use super::Action;
+    use eframe::egui;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject};
+    use objc2::{AnyThread, DefinedClass, class, define_class, msg_send, sel};
+    use std::sync::mpsc::SyncSender;
+
+    const CORE_SUITE: u32 = u32::from_be_bytes(*b"aevt");
+    const REOPEN: u32 = u32::from_be_bytes(*b"rapp");
+
+    struct Window {
+        context: egui::Context,
+        events: SyncSender<Action>,
+    }
+
+    define_class!(
+        // SAFETY: NSObject asks nothing of its subclasses, and `Handler` has no `Drop`.
+        #[unsafe(super(NSObject))]
+        #[name = "HudaReopenHandler"]
+        #[ivars = Window]
+        struct Handler;
+
+        impl Handler {
+            #[unsafe(method(reopen:reply:))]
+            fn reopen(&self, _event: Option<&AnyObject>, _reply: Option<&AnyObject>) {
+                let window = self.ivars();
+                let _ = window.events.try_send(Action::Show);
+                window.context.request_repaint();
+            }
+        }
+    );
+
+    /// Shows the window on that event for as long as it lives. The event manager does not keep
+    /// its handlers alive.
+    pub struct Reopen {
+        _handler: Retained<Handler>,
+    }
+    impl Reopen {
+        pub fn new(context: egui::Context, events: SyncSender<Action>) -> Self {
+            let handler = Handler::alloc().set_ivars(Window { context, events });
+            // SAFETY: the signature of `init` of NSObject.
+            let handler: Retained<Handler> = unsafe { msg_send![super(handler), init] };
+            // SAFETY: the handler has a method of this name with the two arguments the manager
+            // gives, and it is registered only while it lives.
+            unsafe {
+                let _: () = msg_send![
+                    manager(),
+                    setEventHandler: &*handler,
+                    andSelector: sel!(reopen:reply:),
+                    forEventClass: CORE_SUITE,
+                    andEventID: REOPEN,
+                ];
+            }
+            Self { _handler: handler }
+        }
+    }
+    impl Drop for Reopen {
+        fn drop(&mut self) {
+            // SAFETY: the signature of this method of NSAppleEventManager.
+            unsafe {
+                let _: () = msg_send![
+                    manager(),
+                    removeEventHandlerForEventClass: CORE_SUITE,
+                    andEventID: REOPEN,
+                ];
+            }
+        }
+    }
+    fn manager() -> &'static AnyObject {
+        // SAFETY: the one manager of the process, which is never released.
+        unsafe { msg_send![class!(NSAppleEventManager), sharedAppleEventManager] }
+    }
+
+    #[test]
+    fn opening_huda_again_asks_for_its_window() {
+        // A process that sends an event to itself gets it at once, without another process.
+        let open_again = || unsafe {
+            let event = class!(NSAppleEventDescriptor);
+            let this: Retained<AnyObject> = msg_send![event, currentProcessDescriptor];
+            let event: Retained<AnyObject> = msg_send![
+                event,
+                appleEventWithEventClass: CORE_SUITE,
+                eventID: REOPEN,
+                targetDescriptor: &*this,
+                returnID: -1_i16,
+                transactionID: 0_i32,
+            ];
+            let wait_for_reply = 3_usize;
+            let _: Option<Retained<AnyObject>> = msg_send![
+                &*event,
+                sendEventWithOptions: wait_for_reply,
+                timeout: 5.0_f64,
+                error: std::ptr::null_mut::<*mut AnyObject>(),
+            ];
+        };
+        let (sender, events) = std::sync::mpsc::sync_channel(4);
+        let reopen = Reopen::new(egui::Context::default(), sender);
+        open_again();
+        assert!(matches!(events.try_recv(), Ok(Action::Show)));
+        drop(reopen);
+        open_again();
+        assert!(events.try_recv().is_err());
     }
 }
 

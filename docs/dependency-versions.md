@@ -32,6 +32,7 @@ after the [2026-12-11 update](#2026-12-11-update), the
 | auto-launch | 0.6.1 | https://docs.rs/auto-launch/latest/auto_launch/ |
 | tray-icon | 0.29.0 | https://docs.rs/tray-icon/latest/tray_icon/ |
 | eframe/egui | 0.38.1, with the `accesskit` and `clipboard` features | https://docs.rs/eframe/0.38.1/eframe/trait.App.html |
+| objc2 | 0.6.5, desktop on macOS only | https://docs.rs/objc2/latest/objc2/ |
 | sys-locale / unicode-bidi | 0.3.2 / 0.3.18, desktop only | https://docs.rs/sys-locale/latest/sys_locale/ · https://docs.rs/unicode-bidi/latest/unicode_bidi/ |
 | ICU4X: icu_locale_core, icu_plurals, icu_decimal | 2.4.0, desktop only | https://docs.rs/icu_plurals/latest/icu_plurals/ · https://docs.rs/icu_decimal/latest/icu_decimal/ |
 | pulldown-cmark | 0.13.6, desktop builds only (`build.rs`) | https://docs.rs/pulldown-cmark/latest/pulldown_cmark/ |
@@ -914,3 +915,16 @@ build of Huda compiles.
 - `cargo audit` reports the same three warnings as before and no vulnerability.
 - Windows, Intel macOS and Linux x86_64 were not built. `make ci`, `make security` and `make audit` did
   not run.
+
+## 2027-01-01 Objective-C runtime binding
+
+macOS starts no second process for an app that runs. It sends a reopen event instead, which winit 0.30
+leaves to AppKit, and AppKit does not show a window that was hidden in the tray. The desktop now answers
+that event itself.
+
+- **objc2** 0.6.5, the latest release, MIT, for the desktop on macOS only. eframe, tray-icon and
+  arboard already bring this version, so the lock gains no package and no build compiles anything new.
+
+**Verification** on native `aarch64-apple-darwin`: a test sends the event to its own process, and a
+debug build in a scratch app bundle showed its hidden window again when it was opened a second time. The
+same build without the handler did not.
