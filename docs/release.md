@@ -171,8 +171,9 @@ the rules above apply without exception.
   delete the folder of the portable version. On Linux they run `sudo apt remove huda`.
 - Their knowledge stays. The profile was always outside the app (`~/.devsolux/huda`, before that
   `~/Library/Application Support/Huda`, `%LOCALAPPDATA%\Huda` or `~/.local/share/huda`), and no
-  uninstaller of an old version deletes it. Every version has the same database format, and Huda
-  compares no stored version number with its own.
+  uninstaller of an old version deletes it. The older versions all have database schema 1. The new
+  1.0.0 refuses it unchanged until the person runs `huda upgrade` or chooses **Upgrade Profile**, which
+  keeps a backup first ([operations](operations.md)).
 - Sigstore's public log cannot be deleted. The files of the old releases that have a bundle, 1.1.0 to
   1.4.0, keep a valid proof for this repository and their old tag. This is accepted.
 
