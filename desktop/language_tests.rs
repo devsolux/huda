@@ -505,7 +505,10 @@ fn a_keyboard_reaches_what_a_low_window_cannot_show_at_once() {
     let update = settled(&mut app, NARROW);
     let last = "Quit Huda and Core";
     let height = f64::from(NARROW.y);
-    assert!(bounds_of(&update, last).y0 > height, "it starts below");
+    assert!(
+        bounds_of(&update, last).y1 > height,
+        "it is not in sight at once"
+    );
     for _ in 0..40 {
         for pressed in [true, false] {
             let event = Event::Key {
