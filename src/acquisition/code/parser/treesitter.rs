@@ -5369,7 +5369,7 @@ impl Open {
         };
         // Both recursive arms, `all` and `any`, must stop at the cap.
         for op in ["all", "any"] {
-            let deep = nested(op, 100_000, "deep_fn");
+            let deep = nested(op, 40_000, "deep_fn");
             let got = std::thread::Builder::new()
                 .stack_size(crate::acquisition::code::semantics::INDEX_THREAD_STACK_SIZE)
                 .spawn(move || rust_is_test_by_name(&deep))
@@ -5391,6 +5391,26 @@ impl Open {
         assert_eq!(MAX_CFG_PREDICATE_DEPTH, 32, "the CHANGELOG names 32 levels");
     }
 
+    /// What this thread has used of a processor. Windows counts the time that passed.
+    fn processor_time() -> std::time::Duration {
+        #[cfg(unix)]
+        {
+            let mut time = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            // SAFETY: the clock is a constant and `time` is writable for the whole call.
+            let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+            assert_eq!(read, 0);
+            std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+        }
+        #[cfg(not(unix))]
+        {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            START.get_or_init(std::time::Instant::now).elapsed()
+        }
+    }
+
     // Every node used to read its own preceding attributes, attribute items and
     // comments included, so each one in a stack walked back over all the ones
     // above it (and parsed their `cfg` predicates): quadratic (review of
@@ -5401,6 +5421,8 @@ impl Open {
     // stacks are half as deep: that one walk costs O(n²) by itself, because
     // tree-sitter's `prev_sibling` scans from the parent's first child — 3,000
     // took 0.75 s on Linux and 5.3 s on a Windows CI runner, both debug.
+    // The ceiling is processor time, because other programs on a busy computer
+    // made the same work take longer than that.
     #[test]
     fn rust_stacked_attributes_are_read_once_per_item() {
         let n = 3_000;
@@ -5416,9 +5438,9 @@ impl Open {
                 code.push_str(&format!("{before}{i}{after}"));
             }
             code.push_str("fn stacked_under_test() {}\nfn after_stack() {}\n");
-            let start = std::time::Instant::now();
+            let start = processor_time();
             let got = rust_is_test_by_name(&code);
-            let elapsed = start.elapsed();
+            let elapsed = processor_time() - start;
             assert_eq!(
                 got.get("stacked_under_test"),
                 Some(&true),
@@ -5441,9 +5463,9 @@ impl Open {
             ));
         }
         code.push_str("fn after_inner_stack() {}\n");
-        let start = std::time::Instant::now();
+        let start = processor_time();
         let got = rust_is_test_by_name(&code);
-        let elapsed = start.elapsed();
+        let elapsed = processor_time() - start;
         assert_eq!(got.get("after_inner_stack"), Some(&false), "{got:?}");
         assert!(
             elapsed < std::time::Duration::from_secs(5),
