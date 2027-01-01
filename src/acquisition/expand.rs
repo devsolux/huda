@@ -318,14 +318,12 @@ pub(crate) fn run(
                 &(&provider, language, &candidate.id, &caller.actor, &scope),
             )?;
             // Only fresh immutable source captures may short-circuit a repeated fetch.
-            let cached = {
+            let cached_capture = {
                 let store = app.store()?;
-                store.conn.query_row("SELECT capture_json FROM source_revisions WHERE source_key=?1 ORDER BY generation DESC LIMIT 1",[&source_key],|r|r.get::<_,String>(0)).optional()?
-            };
-            let cached_capture = cached
-                .map(|value| serde_json::from_str::<Capture>(&value))
-                .transpose()?
-                .filter(|capture| capture.expires_at.is_some_and(|expires| expires > now_ms()));
+                relation::publish::latest_capture(&store.conn, &source_key)?
+            }
+            .map(|(_, capture)| capture)
+            .filter(|capture| capture.expires_at.is_some_and(|expires| expires > now_ms()));
             let capture = match cached_capture {
                 Some(capture) => capture,
                 None => match app.wikimedia.fetch(
@@ -459,7 +457,7 @@ pub(crate) fn run(
 }
 /// Names one publication of one capture. A capture still in its cache repeats the key and is
 /// replayed. A capture fetched again has another `retrieved_at`: unchanged content must still be
-/// stored, or its new expiry is lost and the relations stay stale until the item is edited.
+/// published, or its new expiry is lost and the relations stay stale until the item is edited.
 fn request_key(
     source_key: &str,
     capture: &Capture,

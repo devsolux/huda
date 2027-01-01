@@ -223,6 +223,14 @@ pub const OPERATIONS: &[Operation] = &[
         read_only: false,
     },
     Operation {
+        name: "set_storage_quota",
+        verb: "post",
+        path: "/api/v1/principals/storage-quota",
+        tool: None,
+        description: "Privileged bound on what the publications of one principal can store.",
+        read_only: false,
+    },
+    Operation {
         name: "configure_bridge",
         verb: "post",
         path: "/api/v1/bridge/sources",
@@ -274,6 +282,7 @@ pub fn input_schema(operation: &str) -> Value {
         "backup" => schema!(BackupRequest),
         "add_principal" => schema!(crate::runtime::auth::PrincipalRequest),
         "revoke_principal" => schema!(crate::runtime::auth::RevokeRequest),
+        "set_storage_quota" => schema!(crate::runtime::auth::StorageQuotaRequest),
         "configure_bridge" => schema!(crate::bridge::ConfigureBridgeRequest),
         "capture_bridge" => schema!(crate::bridge::CaptureBridgeRequest),
         _ => schema!(Empty),
@@ -294,6 +303,7 @@ fn output_schema(operation: &str) -> Value {
         }
         "explore_relations" | "search_knowledge" => schema!(ExploreResponse),
         "admit_source" => schema!(SourcePolicy),
+        "set_storage_quota" => schema!(crate::runtime::auth::StorageUsage),
         _ => {
             json!({"description":"Operational result; fields are produced by the common handler."})
         }

@@ -56,22 +56,6 @@ waits for a maintainer decision. Nothing here is a qualified result.
 - **Recommendation:** the nonce file, implemented together with the outstanding native Windows
   pipe qualification.
 
-## 5. Capture storage growth
-
-- **Evidence:** every `publish_source` stores a new immutable `source_revisions` row with the
-  full capture (`src/relation/publish.rs`). Captures are never deduplicated by content, no
-  quota applies, and history has no erasure path. A principal with `ingest` on an admitted
-  source can therefore grow the database without bound, about 1 MiB per call.
-- **Options:**
-  - Return the previous result when a capture's SHA-256 and revision equal the current head. The
-    head's `expires_at` must still move, or a provider's relations stay stale after their TTL.
-  - Store capture bodies once per SHA-256.
-  - Add a per-actor size or rate quota.
-- **Constraint:** content-addressed storage is a schema change. A quota needs a policy
-  default.
-- **Recommendation:** the head check now, which needs no schema change, and a quota together
-  with the migration.
-
 ## 6. Relation types in model prompts
 
 - **Evidence:** semantic extraction sends every registered relation type to the local model

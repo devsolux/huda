@@ -196,6 +196,37 @@ impl Capture {
             payload,
         })
     }
+    /// What is kept of a capture whose content another row of its source already holds.
+    pub(crate) fn without_content(&self) -> Self {
+        Self {
+            payload: serde_json::Value::Null,
+            ..self.clone()
+        }
+    }
+    /// Whether this is `latest` read again: the same content from the same place. Only when it was
+    /// read, and how long it counts as fresh, can differ.
+    pub(crate) fn repeats(&self, latest: &Self) -> bool {
+        let Self {
+            source_uri,
+            provider_id,
+            external_id,
+            revision,
+            retrieved_at: _,
+            expires_at: _,
+            sha256,
+            license,
+            attribution,
+            payload,
+        } = self;
+        *revision == latest.revision
+            && *sha256 == latest.sha256
+            && *source_uri == latest.source_uri
+            && *provider_id == latest.provider_id
+            && *external_id == latest.external_id
+            && *license == latest.license
+            && *attribution == latest.attribution
+            && *payload == latest.payload
+    }
 }
 /// Internal publication envelope. Never deserialize this from a client/provider/model.
 pub(crate) struct SourceBatch {

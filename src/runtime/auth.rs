@@ -60,6 +60,23 @@ pub struct RevokeRequest {
     pub expected_policy_epoch: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StorageQuotaRequest {
+    pub actor: String,
+    /// What the actor's publications may store in all, up to 1 TiB. None of it is ever erased.
+    pub storage_quota_bytes: u64,
+    pub expected_policy_epoch: u64,
+}
+/// What one principal's publications stored so far, in captures, proposals and results kept for
+/// retries, and how much they may store.
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct StorageUsage {
+    pub actor: String,
+    pub stored_bytes: u64,
+    pub storage_quota_bytes: u64,
+}
+
 pub(crate) fn token_hash(token: &str) -> String {
     blake3::hash(token.as_bytes()).to_hex().to_string()
 }
@@ -192,6 +209,54 @@ impl Store {
         caller.check()?;
         tx.commit()?;
         Ok(())
+    }
+    pub(crate) fn storage_usage(&self, actor: &str) -> Result<StorageUsage> {
+        self.conn
+            .query_row(
+                "SELECT actor,stored_bytes,storage_quota_bytes FROM principals WHERE actor=?1",
+                [actor],
+                |r| {
+                    Ok(StorageUsage {
+                        actor: r.get(0)?,
+                        stored_bytes: r.get(1)?,
+                        storage_quota_bytes: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(Error::not_found)
+    }
+    /// A quota below what an actor already stored is valid: it only stops further publications.
+    pub fn set_storage_quota(
+        &mut self,
+        caller: &Caller,
+        request: StorageQuotaRequest,
+    ) -> Result<StorageUsage> {
+        caller.require("admin")?;
+        require(
+            request.storage_quota_bytes <= 1 << 40,
+            "INVALID_INPUT",
+            "A storage quota is at most 1 TiB",
+        )?;
+        let tx = self.begin(caller, request.expected_policy_epoch)?;
+        let changed = tx.execute(
+            "UPDATE principals SET storage_quota_bytes=?2 WHERE actor=?1 AND enabled=1",
+            params![request.actor, request.storage_quota_bytes],
+        )?;
+        require(
+            changed == 1,
+            "NOT_FOUND",
+            "No enabled principal has this actor",
+        )?;
+        let t = tick(&tx)?;
+        tx.execute(
+            "UPDATE system_meta SET policy_epoch=policy_epoch+1 WHERE singleton=1",
+            [],
+        )?;
+        audit(&tx, t, caller, "set_storage_quota", &request.actor)?;
+        caller.check()?;
+        tx.commit()?;
+        self.storage_usage(&request.actor)
     }
     /// Every principal that can still authenticate, with the hash its credential must match.
     fn enabled_principals(&self) -> Result<Vec<(String, String)>> {

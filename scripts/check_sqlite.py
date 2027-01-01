@@ -178,6 +178,15 @@ class AuthoritySQL(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO relation_version_assertions VALUES ('rv1','second-v1')")
 
+    def test_a_repeated_capture_names_the_row_that_holds_its_content(self) -> None:
+        self.db.execute("INSERT INTO sources VALUES ('s','owner','local','{}',1,'r',0)")
+        insert = "INSERT INTO source_revisions(source_key,generation,revision,sha256,capture_json,tx_tick,content_generation) VALUES ('s',?,?,?,'{}',1,?)"
+        self.db.execute(insert, (1, "r", "hash", None))
+        self.db.execute(insert, (2, "r", "hash", 1))
+        for row in ((3, "r", "hash", 2), (3, "other", "hash", 1), (3, "r", "other", 1), (3, "r", "hash", 3), (3, "r", "hash", 9)):
+            with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(insert, row)
+
     def test_registry_versions_are_immutable(self) -> None:
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE relation_types SET definition_json='{\"changed\":true}'")

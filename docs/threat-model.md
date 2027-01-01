@@ -6,7 +6,7 @@ Relations, independent assertions, history, source generations and policy epochs
 
 ## Primary controls in source
 
-Private profile and lease; Unix peer checks plus hashed capabilities; bounded message framing; fixed loopback REST with token/Host/Origin checks; no anonymous listener; independent provider flags; fixed read endpoints with redirect/proxy denial and public-address checks; namespace/source/type boundaries; policy/generation/job CAS; safe partial scope reconciliation; immutable capture/history; read-only readers; non-overwriting backup; no automatic repair/index wipe/model download; optional code parser without filesystem access; outbound process capture through a fail-closed OS sandbox.
+Private profile and lease; Unix peer checks plus hashed capabilities; bounded message framing; fixed loopback REST with token/Host/Origin checks; no anonymous listener; independent provider flags; fixed read endpoints with redirect/proxy denial and public-address checks; namespace/source/type boundaries; policy/generation/job CAS; safe partial scope reconciliation; immutable capture/history; a storage quota for what each principal publishes; read-only readers; non-overwriting backup; no automatic repair/index wipe/model download; optional code parser without filesystem access; outbound process capture through a fail-closed OS sandbox.
 
 ## Credential recovery
 

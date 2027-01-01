@@ -169,7 +169,7 @@ const SOURCE_OPERATIONS: [&str; 9] = [
     "get_job",
     "cancel_job",
 ];
-const INTEGRATION_OPERATIONS: [&str; 7] = [
+const INTEGRATION_OPERATIONS: [&str; 8] = [
     "bridge_status",
     "configure_bridge",
     "capture_bridge",
@@ -177,6 +177,7 @@ const INTEGRATION_OPERATIONS: [&str; 7] = [
     "set_offline",
     "add_principal",
     "revoke_principal",
+    "set_storage_quota",
 ];
 struct Desktop {
     client: Client,

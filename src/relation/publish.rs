@@ -319,15 +319,11 @@ impl Store {
         )?;
         // A source keeps the capture origin of its history: a provider-owned source accepts only
         // that provider's captures, so a local import cannot publish or withdraw under its policy.
-        let prior_origin: Option<Option<String>> = tx
-            .query_row(
-                "SELECT json_extract(capture_json,'$.provider_id') FROM source_revisions WHERE source_key=?1 ORDER BY generation DESC LIMIT 1",
-                [&batch.source_key],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let latest = latest_capture(&tx, &batch.source_key)?;
         require(
-            prior_origin.is_none_or(|origin| origin == batch.capture.provider_id),
+            latest
+                .as_ref()
+                .is_none_or(|(_, latest)| latest.provider_id == batch.capture.provider_id),
             "POLICY_DENIED",
             "Source is owned by another capture origin",
         )?;
@@ -352,7 +348,16 @@ impl Store {
         )?;
         let t = tick(&tx)?;
         let next = generation + 1;
-        tx.execute("INSERT INTO source_revisions(source_key,generation,revision,sha256,capture_json,tx_tick) VALUES(?1,?2,?3,?4,?5,?6)",params![batch.source_key,next,batch.capture.revision,batch.capture.sha256,serde_json::to_string(&batch.capture)?,t])?;
+        // Content read again is not stored again. It is still a generation: its expiry moved, or
+        // the relations would stay stale, and the rules for publishing it may have changed.
+        let content = latest
+            .filter(|(_, latest)| batch.capture.repeats(latest))
+            .map(|(generation, _)| generation);
+        let capture = match content {
+            Some(_) => serde_json::to_string(&batch.capture.without_content())?,
+            None => serde_json::to_string(&batch.capture)?,
+        };
+        tx.execute("INSERT INTO source_revisions(source_key,generation,revision,sha256,capture_json,tx_tick,content_generation) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![batch.source_key,next,batch.capture.revision,batch.capture.sha256,capture,t,content])?;
         for entity in &batch.data.entities {
             require(
                 policy.entity_namespaces.contains(&entity.namespace),
@@ -378,6 +383,15 @@ impl Store {
             proposal_ids: Vec::new(),
             withdrawn_assertion_ids: Vec::new(),
         };
+        let mut proposals = Proposals {
+            conn: &tx,
+            caller,
+            scope: &policy.scope,
+            source: &batch.source_key,
+            tick: t,
+            ids: Vec::new(),
+            bytes: 0,
+        };
         for assertion in &batch.data.assertions {
             caller.check()?;
             let normalized = normalize_relation(&tx, caller, &assertion.relation, &policy.scope);
@@ -394,15 +408,7 @@ impl Store {
                     "type_unknown"
                 };
                 fully_enumerated = false;
-                result.proposal_ids.push(insert_proposal(
-                    &tx,
-                    caller,
-                    &policy.scope,
-                    Some(&batch.source_key),
-                    reason,
-                    &serde_json::to_value(assertion)?,
-                    t,
-                )?);
+                proposals.add(reason, &serde_json::to_value(assertion)?)?;
                 continue;
             }
             let (relation, relation_id) = normalized?;
@@ -475,15 +481,7 @@ impl Store {
                     payload["epistemic_kind"] = serde_json::to_value(&epistemic)?;
                     payload["assertion_id"] = assertion_id.as_str().into();
                     payload["origin"] = serde_json::to_value(&origin)?;
-                    result.proposal_ids.push(insert_proposal(
-                        &tx,
-                        caller,
-                        &policy.scope,
-                        Some(&batch.source_key),
-                        REFRESH,
-                        &payload,
-                        t,
-                    )?);
+                    proposals.add(REFRESH, &payload)?;
                 }
                 retained.insert(assertion_id);
                 continue;
@@ -524,16 +522,9 @@ impl Store {
         }
         for (reason, payload) in &batch.raw_proposals {
             text(reason, 256)?;
-            result.proposal_ids.push(insert_proposal(
-                &tx,
-                caller,
-                &policy.scope,
-                Some(&batch.source_key),
-                reason,
-                payload,
-                t,
-            )?);
+            proposals.add(reason, payload)?;
         }
+        result.proposal_ids = proposals.ids;
         let complete = batch.complete && active && fully_enumerated;
         if complete {
             let mut statement=tx.prepare("SELECT assertion_id,relation_id FROM relation_assertions WHERE source_key=?1 AND extraction_scope_key=?2 AND current_status IN ('active','proposed')")?;
@@ -557,7 +548,8 @@ impl Store {
             snapshot_relation(&tx, &id, t)?;
         }
         audit(&tx, t, caller, "publish_source", &batch.source_key)?;
-        remember(&tx, caller, &batch.request_key, &request_hash, &result)?;
+        let kept = remember(&tx, caller, &batch.request_key, &request_hash, &result)?;
+        charge(&tx, caller, capture.len() + proposals.bytes + kept)?;
         if let Some(job) = &batch.job_id {
             let prior: String =
                 tx.query_row("SELECT report_json FROM jobs WHERE job_id=?1", [job], |r| {
@@ -643,6 +635,63 @@ impl Store {
     }
 }
 
+/// The capture a source published last, and the generation whose row holds its content.
+pub(crate) fn latest_capture(conn: &Connection, key: &str) -> Result<Option<(u64, Capture)>> {
+    let row: Option<(u64, String, Option<String>)> = conn
+        .query_row(
+            "SELECT coalesce(r.content_generation,r.generation),r.capture_json,c.capture_json FROM source_revisions r LEFT JOIN source_revisions c ON c.source_key=r.source_key AND c.generation=r.content_generation WHERE r.source_key=?1 ORDER BY r.generation DESC LIMIT 1",
+            [key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((generation, latest, content)) = row else {
+        return Ok(None);
+    };
+    let mut capture: Capture = serde_json::from_str(&latest)?;
+    if let Some(content) = content {
+        capture.payload = serde_json::from_str::<Capture>(&content)?.payload;
+    }
+    Ok(Some((generation, capture)))
+}
+/// Nothing that a publication stores is ever erased, so each principal has a bound on it.
+fn charge(conn: &Connection, caller: &Caller, bytes: usize) -> Result<()> {
+    let within = conn.execute("UPDATE principals SET stored_bytes=stored_bytes+?2 WHERE actor=?1 AND stored_bytes+?2<=storage_quota_bytes",params![caller.actor,bytes as u64])?;
+    require(
+        within == 1,
+        "QUOTA_EXCEEDED",
+        "This publication exceeds what its actor may store; an admin can raise that with set_storage_quota",
+    )
+}
+/// The proposals of one publication, and how many bytes of them are new.
+struct Proposals<'a> {
+    conn: &'a Connection,
+    caller: &'a Caller,
+    scope: &'a str,
+    source: &'a str,
+    tick: u64,
+    ids: Vec<String>,
+    bytes: usize,
+}
+impl Proposals<'_> {
+    fn add(&mut self, reason: &str, payload: &serde_json::Value) -> Result<()> {
+        let id = stable_id(
+            "proposal",
+            &(
+                &self.caller.actor,
+                self.scope,
+                Some(self.source),
+                reason,
+                payload,
+            ),
+        )?;
+        let payload = serde_json::to_string(payload)?;
+        // The same statement may have been proposed before.
+        let new = self.conn.execute("INSERT OR IGNORE INTO relation_proposals(proposal_id,actor,scope,source_key,reason,payload_json,tx_tick) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,self.caller.actor,self.scope,self.source,reason,payload,self.tick])?;
+        self.bytes += new * payload.len();
+        self.ids.push(id);
+        Ok(())
+    }
+}
 pub(crate) fn source_policy(conn: &Connection, key: &str) -> Result<(SourcePolicy, u64)> {
     let data: Option<(String, u64, bool)> = conn
         .query_row(
@@ -832,19 +881,6 @@ fn snapshot_relation(conn: &Connection, id: &str, t: u64) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn insert_proposal(
-    conn: &Connection,
-    caller: &Caller,
-    scope: &str,
-    source: Option<&str>,
-    reason: &str,
-    payload: &serde_json::Value,
-    t: u64,
-) -> Result<String> {
-    let id = stable_id("proposal", &(&caller.actor, scope, source, reason, payload))?;
-    conn.execute("INSERT OR IGNORE INTO relation_proposals(proposal_id,actor,scope,source_key,reason,payload_json,tx_tick) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,caller.actor,scope,source,reason,serde_json::to_string(payload)?,t])?;
-    Ok(id)
-}
 fn enum_string<T: serde::Serialize>(value: &T) -> Result<String> {
     serde_json::to_value(value)?
         .as_str()
@@ -869,15 +905,17 @@ fn replay<T: serde::de::DeserializeOwned>(
         Ok(None)
     }
 }
+/// Keeps the result for a retry and returns its size.
 fn remember<T: serde::Serialize>(
     conn: &Connection,
     caller: &Caller,
     key: &str,
     hash: &str,
     result: &T,
-) -> Result<()> {
-    conn.execute("INSERT INTO write_requests(actor,request_key,request_hash,response_json) VALUES(?1,?2,?3,?4)",params![caller.actor,key,hash,serde_json::to_string(result)?])?;
-    Ok(())
+) -> Result<usize> {
+    let result = serde_json::to_string(result)?;
+    conn.execute("INSERT INTO write_requests(actor,request_key,request_hash,response_json) VALUES(?1,?2,?3,?4)",params![caller.actor,key,hash,result])?;
+    Ok(result.len())
 }
 
 /// relation_id, actor, scope, anchor, current_version, current_status, epistemic_kind, origin_json, evidence_json

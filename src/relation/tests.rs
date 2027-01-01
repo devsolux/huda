@@ -2066,6 +2066,116 @@ fn unchanged_content_captured_again_is_fresh_again() {
     assert!(!stale(&mut f));
 }
 #[test]
+fn content_captured_again_is_published_but_not_stored_again() {
+    let mut f = Fixture::new();
+    f.admit(false);
+    let publish = |f: &mut Fixture, key: &str, change: &dyn Fn(&mut Capture)| {
+        let generation = f.store.source_generation(&f.caller, "source-json").unwrap();
+        let mut batch = f.batch("1", generation, false, f.data());
+        batch.request_key = key.into();
+        change(&mut batch.capture);
+        f.store.publish_source(&f.caller, batch).unwrap()
+    };
+    let first = publish(&mut f, "first", &|_| {});
+    // The rules for publishing it can change while the content does not.
+    f.admit(true);
+    let read_at = now_ms() + 1000;
+    let again = publish(&mut f, "again", &|capture| capture.retrieved_at = read_at);
+    assert_eq!((first.generation, again.generation), (1, 2));
+    assert_eq!(
+        again.published[0].publication_status,
+        PublicationStatus::Active
+    );
+    publish(&mut f, "third", &|capture| capture.retrieved_at = read_at);
+    // The same bytes under another license are another capture.
+    publish(&mut f, "license", &|capture| {
+        capture.license = Some("CC0-1.0".into());
+    });
+    publish(&mut f, "license again", &|capture| {
+        capture.license = Some("CC0-1.0".into());
+    });
+    let mut statement = f
+        .store
+        .conn
+        .prepare("SELECT content_generation,json_type(capture_json,'$.payload') FROM source_revisions ORDER BY generation")
+        .unwrap();
+    let rows: Vec<(Option<u64>, String)> = statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let row = |content: Option<u64>| {
+        let kind = if content.is_some() { "null" } else { "object" };
+        (content, kind.to_owned())
+    };
+    assert_eq!(rows, [None, Some(1), Some(1), None, Some(4)].map(row));
+    // A reader gets the content, with the times of the last reading.
+    let (held_by, latest) = super::publish::latest_capture(&f.store.conn, "source-json")
+        .unwrap()
+        .unwrap();
+    assert_eq!(held_by, 4);
+    assert_eq!(latest.payload, serde_json::to_value(f.data()).unwrap());
+}
+#[test]
+fn what_an_actor_publishes_counts_toward_its_quota_and_an_admin_can_raise_it() {
+    let mut f = Fixture::new();
+    f.admit(true);
+    let used = |f: &Fixture| f.store.storage_usage("owner").unwrap().stored_bytes;
+    let quota = |f: &mut Fixture, actor: &str, bytes: u64| {
+        let request = crate::runtime::auth::StorageQuotaRequest {
+            actor: actor.into(),
+            storage_quota_bytes: bytes,
+            expected_policy_epoch: f.store.epochs().unwrap().policy,
+        };
+        f.store.set_storage_quota(&f.caller, request)
+    };
+    let mut data = f.data();
+    // Not admitted, so this one is kept as a proposal.
+    let mut other = data.assertions[0].clone();
+    other.relation.relation_type = "core:PART_OF@1".into();
+    data.assertions.push(other.clone());
+    let batch = f.batch("1", 0, false, data.clone());
+    let capture = serde_json::to_string(&batch.capture).unwrap().len();
+    let result = f.store.publish_source(&f.caller, batch).unwrap();
+    let size = |value: Value| value.to_string().len();
+    let first = capture
+        + size(serde_json::to_value(&other).unwrap())
+        + size(serde_json::to_value(&result).unwrap());
+    assert_eq!(used(&f), first as u64);
+
+    // A retry stores nothing. The same content read again stores neither it nor its proposal.
+    let retry = f.batch("1", 0, false, data.clone());
+    f.store.publish_source(&f.caller, retry).unwrap();
+    assert_eq!(used(&f), first as u64);
+    let mut again = f.batch("1", 1, false, data.clone());
+    again.request_key = "again".into();
+    f.store.publish_source(&f.caller, again).unwrap();
+    assert!(used(&f) - (first as u64) < first as u64);
+
+    let now = used(&f);
+    let usage = quota(&mut f, "owner", now).unwrap();
+    assert_eq!((usage.stored_bytes, usage.storage_quota_bytes), (now, now));
+    let full = |f: &Fixture| f.batch("2", 2, false, data.clone());
+    let batch = full(&f);
+    let error = f.store.publish_source(&f.caller, batch).unwrap_err();
+    assert_eq!(error.code, "QUOTA_EXCEEDED");
+    assert_eq!(
+        f.store.source_generation(&f.caller, "source-json").unwrap(),
+        2
+    );
+    assert_eq!(used(&f), now);
+    quota(&mut f, "owner", now * 2).unwrap();
+    let batch = full(&f);
+    f.store.publish_source(&f.caller, batch).unwrap();
+
+    assert_eq!(quota(&mut f, "nobody", 1).unwrap_err().code, "NOT_FOUND");
+    let too_much = quota(&mut f, "owner", u64::MAX).unwrap_err();
+    assert_eq!(too_much.code, "INVALID_INPUT");
+    f.caller = f.store.authenticate(&"b".repeat(64)).unwrap();
+    let denied = quota(&mut f, "mcp", 1 << 40).unwrap_err();
+    assert_eq!(denied.code, "PERMISSION_DENIED");
+}
+#[test]
 fn extraction_context_holds_only_the_target_scope() {
     use crate::runtime::auth::PrincipalRequest;
     let mut f = Fixture::new();

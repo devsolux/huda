@@ -40,6 +40,12 @@ The privileged `backup` handler takes a simple basename, creates a new private f
 
 Automatic restore, erasure and uninstall cleanup are deliberately absent. Restore/migration procedures need native tests and explicit retention-aware authorization; no old code edge is silently imported as truth.
 
+## Storage quota
+
+What a publication stores is never erased, so each principal has a quota for it: **1 GiB** unless an admin sets another. Captures, proposals and the results kept for retries count, in bytes of JSON. The assertions read from a capture do not, nor does its job's report; both grow with what counts. A retry stores nothing, and content captured again unchanged is not stored again. `status` shows the caller's `stored_bytes` and `storage_quota_bytes`.
+
+A publication that would pass the quota fails with `QUOTA_EXCEEDED` and changes nothing; reading and direct assertions go on. `set_storage_quota` takes the `actor`, the new `storage_quota_bytes` (at most 1 TiB) and the policy epoch. It needs `admin`, moves the policy epoch and is recorded. A quota below what is already stored only stops further publications. An upgraded profile starts with what its principals published before.
+
 ## Manual review
 
 A source without auto-admission publishes each new statement as `proposed`. `review_assertion` with the assertion's ID and version, the policy epoch and `approve` makes it `active` or `rejected`.

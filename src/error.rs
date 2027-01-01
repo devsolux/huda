@@ -47,7 +47,7 @@ impl Error {
             | "CANCELLED"
             | "GOAL_ALREADY_MET"
             | "TYPE_REGISTRY_CONFLICT" => 409,
-            "LIMIT_EXCEEDED" => 413,
+            "LIMIT_EXCEEDED" | "QUOTA_EXCEEDED" => 413,
             "INVALID_INPUT"
             | "TYPE_UNKNOWN"
             | "MODEL_OUTPUT_INVALID"

@@ -221,6 +221,7 @@ impl App {
                 self.store()?.revoke_principal(caller, decode(input)?)?;
                 encode(self.store()?.epochs()?)
             }
+            "set_storage_quota" => encode(self.store()?.set_storage_quota(caller, decode(input)?)?),
             "configure_bridge" => {
                 self.store()?.configure_bridge(caller, decode(input)?)?;
                 encode(self.store()?.epochs()?)
@@ -244,9 +245,10 @@ impl App {
     fn status(&self, caller: &Caller) -> Result<Value> {
         caller.require("read")?;
         let store = self.store()?;
+        let storage = store.storage_usage(&caller.actor)?;
         let visible:u64=store.conn.query_row("SELECT count(DISTINCT relation_id) FROM relation_assertions WHERE current_status='active' AND scope IN(SELECT value FROM json_each(?1))",[serde_json::to_string(&caller.read_scopes)?],|r|r.get(0))?;
         Ok(
-            json!({"product":crate::APP_NAME,"identifier":crate::APP_ID,"version":crate::VERSION,"schema_version":crate::storage::SCHEMA_VERSION,"ipc_version":crate::IPC_VERSION,"mcp_protocol":crate::MCP_VERSION,"epochs":store.epochs()?,"health":if self.model.available(){"READY_CORE"}else{"GRAPH_ONLY"},"local_model_configured":self.model.available(),"visible_active_relations":visible,"persistent_inference":false,"release_qualification":"UNQUALIFIED_SOURCE_CANDIDATE"}),
+            json!({"product":crate::APP_NAME,"identifier":crate::APP_ID,"version":crate::VERSION,"schema_version":crate::storage::SCHEMA_VERSION,"ipc_version":crate::IPC_VERSION,"mcp_protocol":crate::MCP_VERSION,"epochs":store.epochs()?,"health":if self.model.available(){"READY_CORE"}else{"GRAPH_ONLY"},"local_model_configured":self.model.available(),"visible_active_relations":visible,"stored_bytes":storage.stored_bytes,"storage_quota_bytes":storage.storage_quota_bytes,"persistent_inference":false,"release_qualification":"UNQUALIFIED_SOURCE_CANDIDATE"}),
         )
     }
     fn context(&self, caller: &Caller, request: &AskRequest) -> Result<(RelationContext, u64)> {

@@ -82,6 +82,7 @@ fn tool_catalog_exposes_no_registry_or_policy_mutation() {
         "configure_bridge",
         "backup",
         "add_principal",
+        "set_storage_quota",
     ] {
         assert!(contracts::tool_operation(operation).is_none());
     }

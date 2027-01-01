@@ -8,9 +8,10 @@ use rusqlite::{Connection, TransactionBehavior};
 pub const APPLICATION_ID: i32 = 0x48554441; // "HUDA"
 /// One step per schema version: step N turns schema N-1 into schema N. A new database runs them
 /// all. A step that was released never changes; the next change of the schema is a new step.
-pub const MIGRATIONS: [&str; 2] = [
+pub const MIGRATIONS: [&str; 3] = [
     include_str!("../../migrations/0001_authority.sql"),
     include_str!("../../migrations/0002_relation_lookup.sql"),
+    include_str!("../../migrations/0003_storage_growth.sql"),
 ];
 pub const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -107,7 +108,12 @@ mod tests {
     use super::*;
     use crate::storage::Store;
 
-    /// A profile as an earlier Huda left it at schema `at`, with one principal and one entity.
+    const CAPTURES: [&str; 2] = [r#"{"text":"ä"}"#, r#"{"text":"two"}"#];
+    const PROPOSAL: &str = r#"{"type":"unknown"}"#;
+    const RESULT: &str = r#"{"generation":1}"#;
+
+    /// A profile as an earlier Huda left it at schema `at`: two principals, one entity, and what
+    /// `owner` published from one source.
     fn made_by_schema(at: i32) -> (tempfile::TempDir, Profile) {
         let directory = tempfile::tempdir().unwrap();
         let profile = Profile::new(directory.path().join("profile")).unwrap();
@@ -121,11 +127,38 @@ mod tests {
         conn.pragma_update(None, "user_version", at).unwrap();
         conn.pragma_update(None, "journal_mode", "WAL").unwrap();
         conn.execute_batch(
-            "INSERT INTO principals(actor,token_hash,read_scopes_json,write_scopes_json,permissions_json,enabled,version) VALUES('owner','hash','[\"local\"]','[\"local\"]','[\"read\"]',1,1);
+            "INSERT INTO principals(actor,token_hash,read_scopes_json,write_scopes_json,permissions_json,enabled,version) VALUES('owner','hash','[\"local\"]','[\"local\"]','[\"read\"]',1,1),('mcp','other','[\"local\"]','[\"local\"]','[\"read\"]',1,1);
              INSERT INTO entities VALUES('entity:a','demo','concept','a',1);
              INSERT INTO entity_labels(entity_id,scope,label,actor,tx_tick) VALUES('entity:a','local','A','owner',1);",
         )
         .unwrap();
+        conn.execute_batch("INSERT INTO sources VALUES('src','owner','local','{}',2,'2',0);")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO relation_proposals VALUES('p','owner','local','src','type_unknown',?1,2)",
+            [PROPOSAL],
+        )
+        .unwrap();
+        // The results of direct assertions are no publication of a source.
+        for (key, result) in [("ingest:1", RESULT), ("assert:1", r#"{"direct":true}"#)] {
+            conn.execute(
+                "INSERT INTO write_requests VALUES('owner',?1,'hash',?2)",
+                [key, result],
+            )
+            .unwrap();
+        }
+        for (tick, capture) in (2..).zip(CAPTURES) {
+            conn.execute(
+                "INSERT INTO source_revisions(source_key,generation,revision,sha256,capture_json,tx_tick) VALUES('src',?1-1,?1,'hash',?2,?1)",
+                rusqlite::params![tick, capture],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO write_events VALUES(?1,?1,'owner','publish_source','src')",
+                [tick],
+            )
+            .unwrap();
+        }
         drop(conn);
         (directory, profile)
     }
@@ -180,6 +213,11 @@ mod tests {
                 .query_row("SELECT label FROM entity_labels", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(label, "A");
+            // What was published before counts toward the quota of whoever published it.
+            let used = |actor: &str| store.storage_usage(actor).unwrap().stored_bytes;
+            let stored: usize = CAPTURES.iter().map(|capture| capture.len()).sum();
+            let other = PROPOSAL.len() + RESULT.len();
+            assert_eq!((used("owner"), used("mcp")), ((stored + other) as u64, 0));
             let actor: String = store
                 .conn
                 .query_row(
