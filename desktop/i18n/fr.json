@@ -86,6 +86,7 @@
   "settings.login.checking": "Vérification du lancement à l’ouverture de session pour cet utilisateur…",
   "settings.login.on": "Le lancement à l’ouverture de session est enregistré. Le système peut tout de même le désactiver.",
   "settings.login.off": "Le lancement à l’ouverture de session est désactivé.",
+  "settings.login.elsewhere": "Le lancement à l’ouverture de session est enregistré pour un autre emplacement de Huda. Activez-le à nouveau pour le corriger.",
   "settings.login.unknown": "La vérification du lancement à l’ouverture de session s’est arrêtée. Son état est inconnu.",
   "settings.relaunch_failed": "Relancer Huda ne peut pas afficher cette fenêtre : {error}",
   "settings.keep_running": "Rester actif après la fermeture",

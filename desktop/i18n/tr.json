@@ -86,6 +86,7 @@
   "settings.login.checking": "Bu kullanıcının oturum açılışında başlatma kaydı denetleniyor…",
   "settings.login.on": "Oturum açılınca başlatma kayıtlı. Sistem onu yine de kapatabilir.",
   "settings.login.off": "Oturum açılınca başlatma kapalı.",
+  "settings.login.elsewhere": "Oturum açılınca başlatma, Huda’nın başka bir konumu için kayıtlı. Düzeltmek için yeniden aç.",
   "settings.login.unknown": "Başlatma kaydının denetimi durdu. Durumu bilinmiyor.",
   "settings.relaunch_failed": "Yeniden açmak bu pencereyi gösteremez: {error}",
   "settings.keep_running": "Kapatınca çalışmaya devam et",

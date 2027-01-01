@@ -22,6 +22,7 @@ use huda::runtime::{
 };
 use i18n::{Language, Languages, Text, messages as m};
 use serde_json::{Value, json};
+use startup::Registration;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -214,8 +215,8 @@ struct Desktop {
     stopping: Option<mpsc::Receiver<huda::error::Result<()>>>,
     /// Why the Core was not stopped the last time.
     stop_failed: Option<huda::error::Error>,
-    startup_state: Option<bool>,
-    startup_pending: Option<mpsc::Receiver<huda::error::Result<bool>>>,
+    startup_state: Option<Registration>,
+    startup_pending: Option<mpsc::Receiver<huda::error::Result<Registration>>>,
     shell_status: Text,
     languages: Languages,
     language_checked: std::time::Instant,
@@ -601,8 +602,11 @@ impl eframe::App for Desktop {
                     match result {
                         Ok(state) => {
                             self.startup_state = Some(state);
-                            self.shell_status =
-                                Text::from(if state { &m::LOGIN_ON } else { &m::LOGIN_OFF });
+                            self.shell_status = Text::from(match state {
+                                Registration::On => &m::LOGIN_ON,
+                                Registration::Off => &m::LOGIN_OFF,
+                                Registration::Elsewhere => &m::LOGIN_ELSEWHERE,
+                            });
                         }
                         Err(error) => {
                             self.startup_state = None;
@@ -635,7 +639,7 @@ impl eframe::App for Desktop {
                 shell::Action::Sidebar => self.toggle_sidebar(context),
                 shell::Action::Startup => {
                     if let Some(state) = self.startup_state {
-                        self.startup_request(Some(!state));
+                        self.startup_request(Some(state != Registration::On));
                     }
                 }
                 shell::Action::Quit => self.quit(context),
@@ -644,7 +648,8 @@ impl eframe::App for Desktop {
         }
         self.poll_stopping(context);
         if let Some(tray) = &self.tray {
-            tray.startup_state(self.startup_state, self.startup_pending.is_some());
+            let on = self.startup_state.map(|state| state == Registration::On);
+            tray.startup_state(on, self.startup_pending.is_some());
         }
         // A second launch cannot reach this process directly; it leaves an activation marker
         // in the profile directory and exits. Poll it slowly so a hidden window stays reachable.
@@ -1307,7 +1312,7 @@ impl Desktop {
                     |ui| {
                         let idle = self.startup_pending.is_none();
                         check = widgets::button_enabled(ui, idle, t.get(&m::LOGIN_CHECK)).clicked();
-                        let mut enabled = self.startup_state.unwrap_or(false);
+                        let mut enabled = self.startup_state == Some(Registration::On);
                         let ready = self.startup_state.is_some() && idle;
                         if ui
                             .add_enabled(

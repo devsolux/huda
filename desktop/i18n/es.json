@@ -86,6 +86,7 @@
   "settings.login.checking": "Comprobando el registro de inicio de sesión de este usuario…",
   "settings.login.on": "La apertura al iniciar sesión está registrada. Aun así, el sistema puede desactivarla.",
   "settings.login.off": "La apertura al iniciar sesión está desactivada.",
+  "settings.login.elsewhere": "La apertura al iniciar sesión está registrada para otra ubicación de Huda. Vuelve a activarla para corregirlo.",
   "settings.login.unknown": "La comprobación del registro de inicio de sesión se ha detenido. Se desconoce su estado.",
   "settings.relaunch_failed": "Volver a abrir Huda no puede mostrar esta ventana: {error}",
   "settings.keep_running": "Seguir funcionando al cerrar",

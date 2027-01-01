@@ -552,8 +552,8 @@ entries, lock format 4, `cargo metadata --locked` clean.
     them is qualified on Linux.
   - The Windows Run value is unchanged (`"<path>" --background`), so the uninstaller's match
     still applies.
-  - `is_enabled` still only checks that the entry exists
-    ([open decision 3](open-decisions.md#3-login-entry-for-a-moved-application)).
+  - `is_enabled` still only checks that the entry exists, so `desktop/startup.rs` reads the entry and
+    compares its program itself (2027-01-01).
 - **windows-sys 0.61.2 → 0.101.0**
   - The bindings were regenerated for Rust 2024 with updated linking. Its MSRV is 1.85.
   - All nine features Huda enables still exist, and so does every function and constant it
@@ -928,3 +928,12 @@ that event itself.
 **Verification** on native `aarch64-apple-darwin`: a test sends the event to its own process, and a
 debug build in a scratch app bundle showed its hidden window again when it was opened a second time. The
 same build without the handler did not.
+
+## 2027-01-01 Windows registry bindings
+
+The desktop reads its own login entry to see whether it still starts this copy of Huda. On Windows that
+is a value of the Run key, so `windows-sys` 0.101.0 gets the feature `Win32_System_Registry`, its tenth
+here. It adds declarations only: no package, and the lock does not change.
+
+**Verification:** for `x86_64-pc-windows-msvc`, strict Clippy of all targets with all features passed
+with stand-ins for the C compiler. Nothing was linked or run there.

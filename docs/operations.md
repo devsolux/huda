@@ -95,7 +95,10 @@ Huda edits files by itself on macOS only; on Windows and Linux every row gives t
 See `desktop-build.md` for exact native build commands. Launch at login is a checkbox/menu
 operation, not an install-time side effect. Status comes from the OS registration, not an
 unrelated cached boolean. OS session policy can disable a registered entry independently.
-Enable again after relocating an app to repair its registered executable path.
+The desktop compares the program that the entry starts with its own path. After the app was moved,
+or when another copy of Huda made the entry, the switch is off and Settings says that the entry is
+for another location; turning it on again repairs it. The comparison is tested with real entries on
+macOS and Linux, in a disposable home. On Windows only its parsing is tested, not the registry.
 
 Closing a regular desktop launch exits by default. The session-only Keep running after close
 setting may hide to tray on macOS/Windows. Login launches request this behavior; on Linux the

@@ -5,23 +5,6 @@ migration, a change of published identity, or native qualification on a target t
 cannot test locally. Each entry gives the evidence, the options and a recommendation, and
 waits for a maintainer decision. Nothing here is a qualified result.
 
-## 3. Login entry for a moved application
-
-- **Evidence:** auto-launch 0.6.1's `is_enabled` only checks that the LaunchAgent plist, the
-  XDG autostart file or the Run value exists (`desktop/startup.rs`). After `Huda.app` is moved
-  or reinstalled elsewhere, the desktop still reports "Login launch is registered", although
-  the entry points at a missing executable. Turning the option off and on again repairs it.
-- **Options:**
-  - Read each backend's entry and compare its program path with the current executable:
-    - macOS: `ProgramArguments` in the plist.
-    - Linux: the `Exec=` line.
-    - Windows: the Run value, which needs the windows-sys registry feature.
-    The desktop would then report "registered for another location; turn it on again to
-    repair".
-  - Keep the existence check and document the repair step.
-- **Constraint:** the comparison must be qualified natively on all three systems.
-- **Recommendation:** the comparison, qualified with the remaining native login tests.
-
 ## 4. Windows named-pipe squatting
 
 - **Evidence:** the pipe name `\\.\pipe\com.devsolux.huda-<profile fingerprint>`

@@ -86,6 +86,7 @@
   "settings.login.checking": "Der Anmeldestart für dieses Benutzerkonto wird geprüft …",
   "settings.login.on": "Der Start bei der Anmeldung ist eingetragen. Das System kann ihn trotzdem abschalten.",
   "settings.login.off": "Der Start bei der Anmeldung ist aus.",
+  "settings.login.elsewhere": "Der Start bei der Anmeldung ist für einen anderen Speicherort von Huda eingetragen. Schalte ihn wieder ein, um das zu beheben.",
   "settings.login.unknown": "Die Prüfung des Anmeldestarts wurde beendet. Der Status ist unbekannt.",
   "settings.relaunch_failed": "Ein erneuter Start kann dieses Fenster nicht zeigen: {error}",
   "settings.keep_running": "Nach dem Schließen weiterlaufen",

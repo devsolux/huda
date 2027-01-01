@@ -131,6 +131,7 @@ messages! {
     LOGIN_CHECKING: "settings.login.checking" = "Checking this user's OS login registration…";
     LOGIN_ON: "settings.login.on" = "Login launch is registered. The OS can still disable it.";
     LOGIN_OFF: "settings.login.off" = "Launch at login is off.";
+    LOGIN_ELSEWHERE: "settings.login.elsewhere" = "Login launch is registered for another location of Huda. Turn it on again to repair it.";
     LOGIN_UNKNOWN: "settings.login.unknown" = "Login-registration worker stopped; status is unknown";
     RELAUNCH_FAILED: "settings.relaunch_failed" = "Relaunching cannot show this window: {error}";
     KEEP_RUNNING: "settings.keep_running" = "Keep Running After Close";
