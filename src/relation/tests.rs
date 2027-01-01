@@ -554,6 +554,50 @@ fn explore_discloses_entities_dropped_by_the_limit() {
     assert!(response.truncated);
 }
 #[test]
+fn a_snapshot_tick_reads_the_same_snapshot_again() {
+    let mut f = Fixture::new();
+    let gone = f
+        .store
+        .assert_relation(&f.caller, f.request("gone"))
+        .unwrap();
+    let mut kept = f.request("kept");
+    kept.relation.qualifiers =
+        BTreeMap::from([("environment".into(), Literal::String("staging".into()))]);
+    f.store.assert_relation(&f.caller, kept).unwrap();
+    let epoch = f.store.epochs().unwrap().policy;
+    let withdrawal = WithdrawRequest {
+        assertion_id: gone.assertion_id,
+        expected_version: 1,
+        expected_policy_epoch: epoch,
+    };
+    f.store.withdraw_assertion(&f.caller, withdrawal).unwrap();
+    let read_twice = |f: &mut Fixture| {
+        let mut read = |input| {
+            let request = serde_json::from_value(input).unwrap();
+            f.store.explore(&f.caller, request).unwrap()
+        };
+        let now = read(json!({}));
+        let again = read(json!({"tx_as_of": now.snapshot_tick}));
+        let json = |response: &super::query::ExploreResponse| {
+            serde_json::to_value(&response.relations).unwrap()
+        };
+        assert_eq!(json(&again), json(&now));
+        now
+    };
+    // What was withdrawn does not come back when the graph is read at its own tick.
+    assert_eq!(read_twice(&mut f).relations.len(), 1);
+
+    // Nor does a capture that made an assertion stale get lost.
+    f.admit(true);
+    let batch = f.batch("1", 0, true, f.data());
+    f.store.publish_source(&f.caller, batch).unwrap();
+    let batch = f.batch("2", 1, false, ExtractedData::default());
+    f.store.publish_source(&f.caller, batch).unwrap();
+    let now = read_twice(&mut f);
+    let mut assertions = now.relations.iter().flat_map(|r| &r.assertions);
+    assert!(assertions.any(|a| a.stale));
+}
+#[test]
 fn cancelling_a_job_keeps_its_committed_source_report() {
     let mut f = Fixture::new();
     let epoch = f.store.epochs().unwrap().policy;

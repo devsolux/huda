@@ -324,7 +324,6 @@ impl Store {
         ])?;
         let mut relations: BTreeMap<String, RelationView> = BTreeMap::new();
         let mut count = 0;
-        let mut visible_tick = 0;
         let mut truncated = false;
         let mut heads = SourceHeads::new();
         while let Some(row) = rows.next()? {
@@ -340,7 +339,6 @@ impl Store {
             let origin: Origin = serde_json::from_str(&row.get::<_, String>(9)?)?;
             let stale = source_stale(&tx, &mut heads, &origin, at)?;
             let tick: u64 = row.get(6)?;
-            visible_tick = visible_tick.max(tick);
             let assertion = AssertionView {
                 assertion_id: row.get(2)?,
                 scope: row.get(3)?,
@@ -366,6 +364,12 @@ impl Store {
         }
         drop(rows);
         drop(stmt);
+        // The tick names this snapshot, so reading at it again must show the same. What ended an
+        // assertion counts as well, and so does the capture that made one stale.
+        let mut visible_tick = tx.query_row("SELECT coalesce(max(v.tx_tick),0) FROM assertion_versions v JOIN relation_assertions a ON a.assertion_id=v.assertion_id WHERE a.scope IN (SELECT value FROM json_each(?1)) AND v.tx_tick<=?2 AND (?3 OR v.status<>'proposed')", params![scopes, at, include_proposed], |r| r.get::<_, u64>(0))?;
+        for head in heads.values().flatten() {
+            visible_tick = visible_tick.max(head.tick);
+        }
         for relation in relations.values_mut() {
             let ids: Vec<_> = relation
                 .assertions
@@ -927,8 +931,15 @@ impl Store {
         Ok(read_epochs(&self.conn)?.policy)
     }
 }
-/// Latest capture revision and expiry per source at one tick, read once per query.
-type SourceHeads = BTreeMap<String, Option<(String, Option<u64>)>>;
+/// The latest capture of a source at one tick.
+#[derive(Clone)]
+struct SourceHead {
+    revision: String,
+    expires_at: Option<u64>,
+    tick: u64,
+}
+/// The head of each source, read once per query.
+type SourceHeads = BTreeMap<String, Option<SourceHead>>;
 fn source_stale(
     conn: &Connection,
     heads: &mut SourceHeads,
@@ -941,16 +952,16 @@ fn source_stale(
     let head = if let Some(head) = heads.get(source) {
         head.clone()
     } else {
-        // Captures can hold megabytes of payload; read only the revision column and expiry.
-        let head = conn.query_row("SELECT revision,json_extract(capture_json,'$.expires_at') FROM source_revisions WHERE source_key=?1 AND tx_tick<=?2 ORDER BY generation DESC LIMIT 1",params![source,at],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<u64>>(1)?))).optional()?;
+        // Captures can hold megabytes of payload; read only the revision, the expiry and the tick.
+        let head = conn.query_row("SELECT revision,json_extract(capture_json,'$.expires_at'),tx_tick FROM source_revisions WHERE source_key=?1 AND tx_tick<=?2 ORDER BY generation DESC LIMIT 1",params![source,at],|r|Ok(SourceHead{revision:r.get(0)?,expires_at:r.get(1)?,tick:r.get(2)?})).optional()?;
         heads.insert(source.clone(), head.clone());
         head
     };
-    let Some((revision, expires_at)) = head else {
+    let Some(head) = head else {
         return Ok(true);
     };
-    Ok(origin.source_revision.as_ref() != Some(&revision)
-        || expires_at.is_some_and(|until| until <= now_ms()))
+    Ok(origin.source_revision.as_ref() != Some(&head.revision)
+        || head.expires_at.is_some_and(|until| until <= now_ms()))
 }
 fn role_entities(input: &RelationInput, role: &str) -> Vec<String> {
     input
