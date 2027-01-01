@@ -43,6 +43,7 @@ impl Error {
             "VERSION_CONFLICT"
             | "POLICY_CHANGED"
             | "DB_INCOMPATIBLE"
+            | "DB_UPGRADE_REQUIRED"
             | "CANCELLED"
             | "GOAL_ALREADY_MET"
             | "TYPE_REGISTRY_CONFLICT" => 409,

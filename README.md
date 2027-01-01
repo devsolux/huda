@@ -177,6 +177,10 @@ credentials are filed under the profile's path), `huda credentials restore` or t
 `huda credentials rotate <actor>` replaces one that may have leaked. Both work while no Core
 serves the profile. See `docs/operations.md`.
 
+A profile that an earlier Huda made is refused unchanged until you upgrade it with `huda upgrade`
+or the desktop's **Upgrade Profile**. Both keep a backup in the profile's folder first. See
+[operations](docs/operations.md#database-recovery-and-backup).
+
 Requests start one Core on demand. The Core never scans, downloads or fetches anything on its
 own, and it exits after 300 idle seconds. `huda core --idle-seconds 0` keeps it in the
 foreground.

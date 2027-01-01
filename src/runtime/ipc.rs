@@ -310,7 +310,10 @@ impl Client {
                 Err(error) if error.code == "CORE_UNAVAILABLE" => {}
                 Err(error) => return Err(error),
             }
-            if !exited && child.try_wait()?.is_some() {
+            if !exited && let Some(status) = child.try_wait()? {
+                if status.code() == Some(crate::storage::UPGRADE_REQUIRED_EXIT.into()) {
+                    return Err(crate::storage::upgrade_required());
+                }
                 // Our Core may have lost a start race to another client's; let that one listen.
                 exited = true;
                 deadline = deadline.min(Instant::now() + Duration::from_secs(1));
@@ -523,6 +526,26 @@ mod tests {
         let result = client.invoke_cancelled("status", json!({}), Arc::new(AtomicBool::new(true)));
         assert_eq!(result.unwrap_err().code, "CANCELLED");
         assert!(!client.profile.database().exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_core_that_needs_an_upgrade_says_so_through_its_exit_code() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = Profile::new(temp.path().join("profile")).unwrap();
+        let client = Client::new(profile, "owner", true);
+        let code = |exit: u8| {
+            let mut core = std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("exit {exit}")])
+                .spawn()
+                .unwrap();
+            let waited = client.wait_until_ready(&mut core, &AtomicBool::new(false));
+            waited.err().unwrap().code
+        };
+        assert_eq!(
+            code(crate::storage::UPGRADE_REQUIRED_EXIT),
+            crate::storage::UPGRADE_REQUIRED
+        );
+        assert_eq!(code(1), "CORE_UNAVAILABLE");
     }
 }
 

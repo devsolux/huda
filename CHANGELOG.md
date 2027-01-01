@@ -43,6 +43,7 @@ number is higher, for example 1.4.0. Remove it once, then install this one:
    folder of the portable version. **Linux**: run `sudo apt remove huda`.
 3. Install 1.0.0. On Windows and Linux, turn on launch at login again if you used it. On Linux, and
    after the portable version, connect your AI clients again as well.
+4. Open Huda and choose Upgrade Profile, or run `huda upgrade`. It keeps a backup beside your data first.
 
 Your knowledge stays. It is in a folder of its own, `.devsolux/huda` in your home folder or the one that
-an older version created, and none of these steps touches it.
+an older version created, and steps 1 to 3 do not touch it.

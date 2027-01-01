@@ -198,9 +198,10 @@ struct Desktop {
     pending_setup: Option<Setup>,
     /// The pending request adds an entity's relations to the answer on screen.
     pending_expansion: bool,
-    /// A request found this profile's credential missing from the OS secret store, or no longer
-    /// accepted, so the profile needs Restore Access rather than a reason with no way forward.
-    needs_restore: bool,
+    /// The step a request or an earlier step found this profile to need: a credential is missing
+    /// or no longer accepted, or an earlier Huda made the database. The app offers that step
+    /// rather than a reason with no way forward.
+    needs: Option<Setup>,
     tray: Option<shell::Tray>,
     /// Kept for the process: macOS drops a menu bar whose owner is gone.
     app_menu: Option<shell::AppMenu>,
@@ -252,7 +253,7 @@ impl Desktop {
             cancellation: Arc::new(AtomicBool::new(false)),
             pending_setup: None,
             pending_expansion: false,
-            needs_restore: false,
+            needs: None,
             tray: None,
             app_menu: None,
             shell_started: false,
@@ -277,10 +278,8 @@ impl Desktop {
     fn setup(&self) -> Option<Setup> {
         if !self.client.profile.database().exists() {
             Some(Setup::Initialize)
-        } else if self.needs_restore {
-            Some(Setup::Restore)
         } else {
-            None
+            self.needs
         }
     }
     fn needs_setup(&self) -> bool {
@@ -344,23 +343,34 @@ impl Desktop {
         let expansion = std::mem::take(&mut self.pending_expansion);
         match (self.pending_setup.take(), answer) {
             (Some(_), Answer::Done(Ok(_))) => {
-                self.needs_restore = false;
+                self.needs = None;
                 // The helper issued new credentials; read them, not the ones read before.
                 self.client.forget_credential();
                 self.results.message(&m::SETUP_READY);
             }
-            (Some(_), Answer::Done(error)) => {
+            (_, Answer::Done(Err(error))) if error.code == huda::storage::UPGRADE_REQUIRED => {
+                self.needs = Some(Setup::Upgrade);
+                self.results.attention(&m::UPGRADE_NEEDED);
+            }
+            (Some(setup), Answer::Done(error)) => {
                 // An initialization that failed after creating the database is finished by
-                // Restore Access, so that is what the profile offers next.
-                self.needs_restore = self.client.profile.database().exists();
+                // Restore Access, so that is what the profile offers next. An upgrade that failed
+                // changed nothing and is still needed.
+                self.needs = match setup {
+                    Setup::Upgrade => Some(setup),
+                    Setup::Initialize | Setup::Restore => {
+                        let created = self.client.profile.database().exists();
+                        created.then_some(Setup::Restore)
+                    }
+                };
                 self.results.set(error);
             }
             (_, Answer::Lost) => {
-                self.needs_restore = true;
+                self.needs = Some(Setup::Restore);
                 self.results.attention(&m::RESTORE_NEEDED);
             }
             (None, Answer::Done(result)) => {
-                self.needs_restore = false;
+                self.needs = None;
                 if expansion {
                     self.results.merge(result);
                 } else {
@@ -488,12 +498,15 @@ enum Setup {
     Initialize,
     /// A credential is missing or no longer accepted: issue new ones where needed.
     Restore,
+    /// An earlier Huda made the database: keep a backup and bring it to this version's schema.
+    Upgrade,
 }
 impl Setup {
     fn arguments(self) -> &'static [&'static str] {
         match self {
             Self::Initialize => &["init"],
             Self::Restore => &["credentials", "restore"],
+            Self::Upgrade => &["upgrade"],
         }
     }
     /// The same step in a terminal, which shows a reason the helper could not give.
@@ -501,30 +514,35 @@ impl Setup {
         match self {
             Self::Initialize => "huda init",
             Self::Restore => "huda credentials restore",
+            Self::Upgrade => "huda upgrade",
         }
     }
     fn title(self) -> &'static m::Message {
         match self {
             Self::Initialize => &m::INITIALIZE_TITLE,
             Self::Restore => &m::RESTORE_TITLE,
+            Self::Upgrade => &m::UPGRADE_TITLE,
         }
     }
     fn detail(self) -> &'static m::Message {
         match self {
             Self::Initialize => &m::INITIALIZE_DETAIL,
             Self::Restore => &m::RESTORE_DETAIL,
+            Self::Upgrade => &m::UPGRADE_DETAIL,
         }
     }
     fn action(self) -> &'static m::Message {
         match self {
             Self::Initialize => &m::INITIALIZE_ACTION,
             Self::Restore => &m::RESTORE_ACTION,
+            Self::Upgrade => &m::UPGRADE_ACTION,
         }
     }
     fn progress(self) -> &'static m::Message {
         match self {
             Self::Initialize => &m::INITIALIZE_PROGRESS,
             Self::Restore => &m::RESTORE_PROGRESS,
+            Self::Upgrade => &m::UPGRADE_PROGRESS,
         }
     }
 }

@@ -113,10 +113,14 @@ impl Profile {
             Err(e) => Err(e.into()),
         }
     }
+    /// Refuses a database file that is not this user's own private one.
+    pub(crate) fn check_database(&self) -> Result<()> {
+        ["huda.db", "huda.db-wal", "huda.db-shm"]
+            .into_iter()
+            .try_for_each(|name| self.check_file(name))
+    }
     pub(crate) fn reserve_database(&self) -> Result<bool> {
-        self.check_file("huda.db")?;
-        self.check_file("huda.db-wal")?;
-        self.check_file("huda.db-shm")?;
+        self.check_database()?;
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]

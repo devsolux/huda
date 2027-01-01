@@ -5,6 +5,7 @@ use huda::answer::llm::{LocalHttpModel, LocalLlm, LocalModelConfig, UnavailableM
 use huda::error::{Error, Result, require};
 use huda::mcp::clients;
 use huda::runtime::{Profile, auth, auth::OsSecrets, ipc::Client};
+use huda::storage;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -48,6 +49,9 @@ enum Command {
         #[command(subcommand)]
         transport: McpCommand,
     },
+    /// Upgrade a profile that an earlier Huda made. Keeps a backup of its database beside it.
+    /// Works while no Core serves the profile.
+    Upgrade,
     /// Recover or replace this profile's credentials. Works while no Core serves the profile.
     Credentials {
         #[command(subcommand)]
@@ -129,7 +133,11 @@ fn main() -> std::process::ExitCode {
         Err(error) => {
             // No payloads, local paths, tokens, raw SQL or model output in diagnostic logs.
             eprintln!("{}", json!({"error": error}));
-            std::process::ExitCode::FAILURE
+            if error.code == storage::UPGRADE_REQUIRED {
+                storage::UPGRADE_REQUIRED_EXIT.into()
+            } else {
+                std::process::ExitCode::FAILURE
+            }
         }
     }
 }
@@ -208,19 +216,23 @@ fn run_clients(action: ClientsCommand, profile: &Profile) -> Result<()> {
     };
     print(&result)
 }
+/// A Core that serves the profile holds the lease that local recovery and upgrades need.
+fn while_served(error: Error, refused: &str) -> Error {
+    if error.code != "CORE_UNAVAILABLE" {
+        return error;
+    }
+    Error::new(
+        "CORE_UNAVAILABLE",
+        &format!(
+            "A Huda Core is serving this profile, so {refused} now. A Core started on demand stops 5 minutes after its last request: close the AI clients that use Huda, wait, then try again"
+        ),
+    )
+}
 /// Local recovery under the Core lease. Someone who lost a credential cannot authenticate, so the
 /// trust is the OS account that owns the profile, as for `init`; no Core offers these operations.
 fn run_credentials(action: CredentialsCommand, profile: &Profile) -> Result<()> {
-    let mut store = huda::storage::Store::open(profile.clone()).map_err(|error| {
-        if error.code == "CORE_UNAVAILABLE" {
-            Error::new(
-                "CORE_UNAVAILABLE",
-                "A Huda Core is serving this profile, so its credentials cannot change now. A Core started on demand stops 5 minutes after its last request: close the AI clients that use Huda, wait, then try again",
-            )
-        } else {
-            error
-        }
-    })?;
+    let mut store = storage::Store::open(profile.clone())
+        .map_err(|error| while_served(error, "its credentials cannot change"))?;
     let result = match action {
         CredentialsCommand::Restore => {
             let restored = auth::restore_access(&mut store, profile)?;
@@ -269,7 +281,7 @@ fn run(options: Options) -> Result<()> {
     let client = Client::new(profile.clone(), actor, !options.no_start);
     match options.command {
         Command::Init => {
-            let mut store = huda::storage::Store::open(profile.clone())?;
+            let mut store = storage::Store::open(profile.clone())?;
             require(
                 !store.has_principals()?,
                 "VERSION_CONFLICT",
@@ -292,7 +304,7 @@ fn run(options: Options) -> Result<()> {
                 "INVALID_INPUT",
                 "Idle lifetime exceeds one day; zero selects explicit foreground lifetime",
             )?;
-            let store = huda::storage::Store::open(profile.clone())?;
+            let store = storage::Store::open(profile.clone())?;
             require(
                 store.has_principals()?,
                 "AUTH_REQUIRED",
@@ -358,6 +370,11 @@ fn run(options: Options) -> Result<()> {
         Command::Mcp {
             transport: McpCommand::Clients { action },
         } => run_clients(action, &profile),
+        Command::Upgrade => {
+            let upgraded = storage::upgrade(&profile)
+                .map_err(|error| while_served(error, "it cannot be upgraded"))?;
+            print(&json!({"schema": upgraded}))
+        }
         Command::Credentials { action } => run_credentials(action, &profile),
         Command::Status => print(&client.invoke("status", json!({}))?),
         Command::Ask {

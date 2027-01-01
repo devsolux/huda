@@ -18,7 +18,7 @@ for f in rustfiles:
             if not stack or '([{'.index(stack.pop())!=')]}'.index(c):issues.append([str(f.relative_to(p)),'delimiter mismatch',i]);break
     if stack: issues.append([str(f.relative_to(p)),'unclosed delimiter',str(stack[-10:])])
 # Compile actual static SQL strings without executing mutations.
-db=sqlite3.connect(':memory:');db.executescript((p/'migrations/0001_authority.sql').read_text());count=0;sql_errors=[]
+db=sqlite3.connect(':memory:');db.executescript(''.join(f.read_text() for f in sorted((p/'migrations').glob('*.sql'))));count=0;sql_errors=[]
 for f in rustfiles:
     if '/acquisition/code/' in str(f):continue
     for match in re.finditer(r'"(?:\\.|[^"\\])*"',f.read_text()):

@@ -141,7 +141,7 @@ fn finished_setup_reads_the_new_credential_and_a_half_finished_one_offers_restor
     app.desktop.pending_setup = Some(Setup::Restore);
     app.desktop
         .answered(Answer::Done(Ok(json!({"ready": true}))));
-    assert!(!app.desktop.needs_restore);
+    assert_eq!(app.desktop.needs, None);
     assert!(app.desktop.results.shown().contains("ready"));
 
     // Initialization that stopped after creating the database is finished by Restore Access.
@@ -149,4 +149,31 @@ fn finished_setup_reads_the_new_credential_and_a_half_finished_one_offers_restor
     let failed = huda::error::Error::new("SECRET_STORE_UNAVAILABLE", "could not save");
     app.desktop.answered(Answer::Done(Err(failed)));
     assert!(app.offers(Tab::Space, "Restore Access"));
+}
+
+#[test]
+fn a_profile_of_an_earlier_huda_offers_its_upgrade_and_keeps_offering_it_until_it_is_done() {
+    let mut app = App::with_database();
+    // What a request, or another step such as Restore Access, gets from the helper.
+    for pending in [None, Some(Setup::Restore)] {
+        app.desktop.needs = None;
+        app.desktop.pending_setup = pending;
+        app.desktop
+            .answered(Answer::Done(Err(huda::storage::upgrade_required())));
+        assert!(app.desktop.results.shown().contains("Upgrade Profile"));
+        for tab in ASKS_THE_CORE {
+            assert!(app.offers(tab, "Upgrade Profile"), "{tab:?}");
+            assert!(!app.offers(tab, "Restore Access"), "{tab:?}");
+        }
+    }
+    app.desktop.pending_setup = Some(Setup::Upgrade);
+    let busy = huda::error::Error::new("CORE_UNAVAILABLE", "A Huda Core is serving this profile");
+    app.desktop.answered(Answer::Done(Err(busy)));
+    assert!(app.desktop.results.shown().contains("serving"));
+    assert!(app.offers(Tab::Space, "Upgrade Profile"));
+
+    app.desktop.pending_setup = Some(Setup::Upgrade);
+    app.desktop
+        .answered(Answer::Done(Ok(json!({"ready": true}))));
+    assert!(!app.offers(Tab::Space, "Upgrade Profile"));
 }

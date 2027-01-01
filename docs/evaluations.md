@@ -9,3 +9,7 @@ Before release, freeze held-out examples and thresholds for typed role/predicate
 Provider expansion requires empty-graph goals becoming useful through real approved providers, not merely more nodes. Measure need relevance, type mapping, qualified source coverage, partial-reconcile retention, per-slot before/after coverage, precision/recall, query disclosure, zero unauthorized writes/requests, rate/deadline/cancellation under concurrent transports, cache convergence, and revocation between discovery/capture/commit. No such scores are reported.
 
 A native release needs actual native install/MCP/GUI/backup/restore/suspend/upgrade reports on all four target systems, plus latency/memory/DB/WAL measurements on agreed representative graph sizes. Source-only CI and cross-compilation are not substitutes. There are no invented benchmark tables or green native attestations in this archive.
+
+## Measured: importing into a large store
+
+On 2027-01-01, on an Apple Silicon Mac that other programs were using too, one import of 1,000 statements into a store with 200,000 assertions took **1.2 s** with the index of schema 2 and **25.0 s** without it (release build, one run each, the second import after the first). The two differ only by that index. This is no target and no qualification of a store of that size. Repeat it with `cargo test --release --lib a_large_store -- --ignored --nocapture`. `scripts/check_sqlite.py` checks on every run that the lookups by relation use the index.

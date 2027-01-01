@@ -5,24 +5,6 @@ migration, a change of published identity, or native qualification on a target t
 cannot test locally. Each entry gives the evidence, the options and a recommendation, and
 waits for a maintainer decision. Nothing here is a qualified result.
 
-## 1. Index for relation-assertion lookups
-
-- **Evidence:** `migrations/0001_authority.sql` indexes `relation_assertions` only by
-  `(scope, current_status, relation_id)` and `(source_key, extraction_scope_key,
-  current_status)`. `snapshot_relation` and `history_at` (`src/relation/publish.rs`,
-  `src/relation/query.rs`) look assertions up by `relation_id`. SQLite therefore scans the
-  table once per affected relation. That happens inside the single writer's IMMEDIATE
-  transaction, so a 1,000-assertion import against a large store can approach the 120-second
-  job deadline.
-- **Options:**
-  - A `0002` migration adding `CREATE INDEX ... ON relation_assertions(relation_id,
-    current_status)`, with `SCHEMA_VERSION` 2 and an explicit, backed-up upgrade path.
-  - Leave schema 1 unchanged and accept the cost until a measured large-graph gate demands it.
-- **Constraint:** existing profiles must never be modified implicitly, and migration tests
-  run only on disposable fixtures.
-- **Recommendation:** the migration, together with the planned large-graph performance gate,
-  so the gain is measured rather than assumed.
-
 ## 2. Code-symbol identity in the optional code adapter
 
 - **Evidence:** `src/acquisition/code/mod.rs` hashes the signature, start line and end line
@@ -85,7 +67,7 @@ waits for a maintainer decision. Nothing here is a qualified result.
     head's `expires_at` must still move, or a provider's relations stay stale after their TTL.
   - Store capture bodies once per SHA-256.
   - Add a per-actor size or rate quota.
-- **Constraint:** content-addressed storage is a schema change (see 1). A quota needs a policy
+- **Constraint:** content-addressed storage is a schema change. A quota needs a policy
   default.
 - **Recommendation:** the head check now, which needs no schema change, and a quota together
   with the migration.

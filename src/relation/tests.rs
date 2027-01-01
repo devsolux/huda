@@ -2194,3 +2194,58 @@ fn scope_limited_policy_holders_cannot_take_over_profile_controls() {
         "PERMISSION_DENIED"
     );
 }
+
+/// The large-graph gate: one import of 1,000 statements into a store that already holds 200,000.
+/// Run it in release mode and read the times it prints:
+/// `cargo test --release --lib a_large_store -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement of about a minute, not a check"]
+fn a_large_store_imports_in_time_because_assertions_are_found_by_relation() {
+    const STORED: u64 = 200_000;
+    const IMPORTED: usize = 1_000;
+    let mut f = Fixture::new();
+    f.admit(true);
+    // History that other actors left. Its rows only have to be there to be read past.
+    f.store
+        .conn
+        .execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             CREATE TEMP TABLE n AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{STORED}) SELECT i FROM n;
+             INSERT INTO relations SELECT 'rel:'||i,'key:'||i,1,'core:DEPENDS_ON',1,'{{}}',1 FROM temp.n;
+             INSERT INTO relation_assertions SELECT 'assert:'||i,'rel:'||i,'owner','other',NULL,'anchor:'||i,NULL,NULL,1,'active' FROM temp.n;
+             INSERT INTO assertion_versions SELECT 'av:'||i,'assert:'||i,1,1,'active','asserted','{{\"kind\":\"user\",\"actor\":\"owner\",\"operation_id\":\"op\"}}','[]' FROM temp.n;
+             COMMIT;"
+        ))
+        .unwrap();
+    let mut seconds = Vec::new();
+    for (generation, index) in [(0, true), (1, false)] {
+        if !index {
+            f.store
+                .conn
+                .execute_batch("DROP INDEX assertion_relation;")
+                .unwrap();
+        }
+        let mut data = f.data();
+        let pattern = data.assertions.pop().unwrap();
+        for i in 0..IMPORTED {
+            let mut assertion = pattern.clone();
+            assertion.anchor = format!("{index}:{i}");
+            assertion.relation.qualifiers.insert(
+                "environment".into(),
+                Literal::String(format!("{index}:{i}")),
+            );
+            data.assertions.push(assertion);
+        }
+        let batch = f.batch(&format!("{index}"), generation, false, data);
+        f.caller.deadline_ms = u64::MAX;
+        let start = std::time::Instant::now();
+        let result = f.store.publish_source(&f.caller, batch).unwrap();
+        assert_eq!(result.published.len(), IMPORTED);
+        seconds.push(start.elapsed().as_secs_f64());
+    }
+    println!(
+        "import of {IMPORTED} into {STORED}: {:.2} s with the index, {:.2} s without",
+        seconds[0], seconds[1]
+    );
+    assert!(seconds[0] < 10.0 && seconds[0] < seconds[1]);
+}

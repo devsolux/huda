@@ -72,6 +72,11 @@ messages! {
     RESTORE_DETAIL: "setup.restore.detail" = "Issues a new credential where one is missing or no longer accepted, and keeps every one that still works. Relations and history do not change.";
     RESTORE_ACTION: "setup.restore.action" = "Restore Access";
     RESTORE_PROGRESS: "setup.restore.progress" = "Restoring access; complete any OS keychain prompt";
+    UPGRADE_NEEDED: "setup.upgrade.needed" = "An earlier Huda made this profile. Choose Upgrade Profile above to use it here.";
+    UPGRADE_TITLE: "setup.upgrade.title" = "Upgrade this profile";
+    UPGRADE_DETAIL: "setup.upgrade.detail" = "Keeps a backup in the profile's folder, then updates the database. Relations, history and credentials do not change.";
+    UPGRADE_ACTION: "setup.upgrade.action" = "Upgrade Profile";
+    UPGRADE_PROGRESS: "setup.upgrade.progress" = "Upgrading the profile; its backup is made first";
 
     // Relation Space
     SPACE_EXPLORE: "space.explore" = "Explore Relations";
@@ -302,7 +307,11 @@ pub fn error_kind(code: &str) -> &'static Message {
         | "MENU_UNAVAILABLE" => &ERROR_UNAVAILABLE,
         "NETWORK_ERROR" | "SOURCE_FAILED" | "OFFLINE" => &ERROR_NETWORK,
         "MODEL_OUTPUT_INVALID" => &ERROR_MODEL,
-        "STORAGE_ERROR" | "IO_ERROR" | "DB_INCOMPATIBLE" | "READ_ONLY_RECOVERY" => &ERROR_STORAGE,
+        "STORAGE_ERROR"
+        | "IO_ERROR"
+        | "DB_INCOMPATIBLE"
+        | "DB_UPGRADE_REQUIRED"
+        | "READ_ONLY_RECOVERY" => &ERROR_STORAGE,
         "CANCELLED" | "DEADLINE_EXCEEDED" => &ERROR_STOPPED,
         code if code.starts_with("CLIENT_") => &ERROR_CLIENT,
         _ => &ERROR_INTERNAL,
@@ -396,12 +405,14 @@ known! {
     "error.secrets.unavailable" = "No OS secret store is available in this session, and Huda keeps credentials nowhere else. Use the macOS Keychain, Windows Credential Manager, or on Linux a Secret Service such as GNOME Keyring or KWallet";
     "error.database.unreadable" = "Existing database could not be read safely; no repair or wipe was attempted";
     "error.database.versions" = "Database identity/version is incompatible; it was not modified";
+    "error.database.upgrade" = "An earlier Huda made this profile, and nothing was changed. Upgrade it with huda upgrade, or with Upgrade Profile in the desktop; both keep a backup";
     "error.database.damaged" = "Database integrity check failed; no automatic repair or deletion is allowed";
     "error.policy_changed" = "Policy changed; start a new operation";
 
     // Errors of the desktop itself
     "error.setup.initialize" = "Initialize Profile did not complete. Run huda init in a terminal to see why; do not delete an existing profile";
     "error.setup.restore" = "Restore Access did not complete. Run huda credentials restore in a terminal to see why; do not delete an existing profile";
+    "error.setup.upgrade" = "Upgrade Profile did not complete. Run huda upgrade in a terminal to see why; do not delete an existing profile";
     "error.tray.menu" = "Cannot create the desktop tray menu";
     "error.tray.backend" = "No usable desktop tray backend; the window remains accessible";
     "error.menu" = "Cannot create the application menu";

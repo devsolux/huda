@@ -22,6 +22,8 @@ The plan's logical responsibilities do not require one physical table each. Type
 
 No vector/FTS/code index is installed. Index failures cannot erase authority because no wipe/rebuild authority route exists. Existing code-index databases are never opened or reclassified as Huda relations. `migrations/0001_authority.sql` initializes a **new** Huda authority; it is not an authenticated, lossless migration of unavailable historical Huda data.
 
+Each file in `migrations/` is one schema version, and `storage/schema.rs` lists them. A new database runs all of them in one transaction. An existing one is never changed by opening it: the Core refuses an older schema with `DB_UPGRADE_REQUIRED`, and only `huda upgrade`, or **Upgrade Profile** in the desktop, runs the steps it lacks ([operations](operations.md#database-recovery-and-backup)). A released step never changes. Schema 2 adds the index that finds the assertions of one relation, which every publication needs once per relation it touches.
+
 ## Source lifecycle
 
 Identity is source + stable assertion anchor + canonical relation + pinned extractor semantics, not job or goal ID. A partial extraction adds or updates eligible assertions. Replacement is permitted only for that exact stable scope, with complete enumeration, active publication permission and no unsupported outputs. Turning off auto-admission cannot downgrade a previously active head through an unreviewed refresh: the new reading of an active or rejected assertion waits as a proposal that names its revision, and only a review of that proposal moves the head to it. Scope refreshes and source withdrawal preserve other sources and direct assertions. New source revisions make unrefreshed findings stale; they do not silently delete them.

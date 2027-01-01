@@ -17,7 +17,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = (ROOT / "migrations/0001_authority.sql").read_text(encoding="utf-8")
+# A new database runs every step in order, and an older one the steps it has not run.
+SCHEMA = "".join(step.read_text(encoding="utf-8") for step in sorted((ROOT / "migrations").glob("*.sql")))
 
 
 def static_sql() -> list[tuple[str, str]]:
@@ -145,6 +146,21 @@ class AuthoritySQL(unittest.TestCase):
         self.assertion("different-source", source="source-b", facet="facet-a")
         statement = next(query for file, query in static_sql() if file.endswith("publish.rs") and query.startswith("SELECT assertion_id,relation_id FROM relation_assertions WHERE source_key=?1 AND extraction_scope_key=?2"))
         self.assertEqual(self.db.execute(statement, ("source-a", "facet-a")).fetchall(), [("facet-a", "r1")])
+
+    def test_assertions_of_one_relation_are_found_by_index(self) -> None:
+        # Publishing snapshots every relation it touched, and a read follows one relation's
+        # history. Without an index, each of these reads the whole assertion table.
+        found = 0
+        for path, statement in static_sql():
+            if not re.search(r"a\.relation_id=(\?1|r\.relation_id)", statement):
+                continue
+            count = max(int(value) for value in re.findall(r"\?(\d+)", statement))
+            plan = [row[3] for row in self.db.execute("EXPLAIN QUERY PLAN " + statement, [None] * count)]
+            found += 1
+            with self.subTest(file=path, statement=statement):
+                self.assertTrue(any("assertion_relation (relation_id=?" in step for step in plan), plan)
+                self.assertFalse(any(step.startswith("SCAN a") for step in plan), plan)
+        self.assertGreaterEqual(found, 4)
 
     def test_private_assertions_do_not_change_scoped_query_rows(self) -> None:
         self.assertion("public", scope="local")

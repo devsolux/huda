@@ -5,9 +5,11 @@ use crate::runtime::{Profile, profile::Lease};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use std::path::Path;
 
-pub const APPLICATION_ID: i32 = 0x48554441; // "HUDA"
-pub const SCHEMA_VERSION: i32 = 1;
-pub const SCHEMA: &str = include_str!("../../migrations/0001_authority.sql");
+mod schema;
+pub use schema::{
+    APPLICATION_ID, MIGRATIONS, SCHEMA_VERSION, UPGRADE_REQUIRED, UPGRADE_REQUIRED_EXIT, Upgraded,
+    upgrade, upgrade_required,
+};
 
 pub struct Store {
     pub(crate) conn: Connection,
@@ -25,24 +27,14 @@ impl Store {
         let lease = profile.acquire()?;
         let is_new = profile.reserve_database()?;
         if !is_new {
-            let reader=open_reader_path(&profile.database()).map_err(|error|if error.code=="DB_INCOMPATIBLE" {error}else{Error::new("READ_ONLY_RECOVERY","Existing database could not be read safely; no repair or wipe was attempted")})?;
+            let reader=open_reader_path(&profile.database()).map_err(|error|if matches!(error.code.as_str(),"DB_INCOMPATIBLE"|UPGRADE_REQUIRED) {error}else{Error::new("READ_ONLY_RECOVERY","Existing database could not be read safely; no repair or wipe was attempted")})?;
             integrity(&reader)?;
         }
-        let conn = Connection::open_with_flags(
-            profile.database(),
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        conn.busy_timeout(std::time::Duration::from_secs(3))?;
-        conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA mmap_size=0;")?;
+        let conn = open_writer(&profile.database())?;
         // Schema/history are never inferred from a filename or repaired by dropping tables.
         if is_new {
             conn.execute_batch("BEGIN IMMEDIATE;")?;
-            if let Err(e) = conn
-                .execute_batch(SCHEMA)
-                .and_then(|_| conn.pragma_update(None, "application_id", APPLICATION_ID))
-                .and_then(|_| conn.pragma_update(None, "user_version", SCHEMA_VERSION))
-                .and_then(|_| conn.execute_batch("COMMIT;"))
-            {
+            if let Err(e) = schema::apply(&conn, 0).and_then(|_| conn.execute_batch("COMMIT;")) {
                 let _ = conn.execute_batch("ROLLBACK;");
                 return Err(e.into());
             }
@@ -94,38 +86,15 @@ impl Store {
         let name = format!("backup-{filename}.db");
         let path = self.profile.directory().join(&name);
         require(!path.exists(), "VERSION_CONFLICT", "Backup already exists")?;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-        }
-        let file = options.open(&path)?;
-        let mut destination =
-            Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        {
-            let backup = rusqlite::backup::Backup::new(&self.conn, &mut destination)?;
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            loop {
-                caller.check()?;
-                require(
-                    std::time::Instant::now() < deadline,
-                    "DEADLINE_EXCEEDED",
-                    "Backup deadline exceeded; incomplete backup retained for diagnosis",
-                )?;
-                match backup.step(128)? {
-                    rusqlite::backup::StepResult::Done => break,
-                    rusqlite::backup::StepResult::Busy | rusqlite::backup::StepResult::Locked => {
-                        std::thread::sleep(std::time::Duration::from_millis(25))
-                    }
-                    _ => {}
-                }
-            }
-        }
-        integrity(&destination)?;
-        drop(destination);
-        file.sync_all()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        copy(&self.conn, &path, || {
+            caller.check()?;
+            require(
+                std::time::Instant::now() < deadline,
+                "DEADLINE_EXCEEDED",
+                "Backup deadline exceeded; incomplete backup retained for diagnosis",
+            )
+        })?;
         Ok(name)
     }
     fn recover_jobs(&mut self) -> Result<()> {
@@ -137,19 +106,59 @@ impl Store {
         Ok(())
     }
 }
+fn open_writer(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(std::time::Duration::from_secs(3))?;
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA mmap_size=0;")?;
+    Ok(conn)
+}
+/// Copies the database into a new private file, never over an existing one, and checks the copy.
+/// `proceed` runs before every step and ends the copy with its error.
+fn copy(conn: &Connection, path: &Path, proceed: impl Fn() -> Result<()>) -> Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    let mut destination = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    {
+        let backup = rusqlite::backup::Backup::new(conn, &mut destination)?;
+        loop {
+            proceed()?;
+            match backup.step(128)? {
+                rusqlite::backup::StepResult::Done => break,
+                rusqlite::backup::StepResult::Busy | rusqlite::backup::StepResult::Locked => {
+                    std::thread::sleep(std::time::Duration::from_millis(25))
+                }
+                _ => {}
+            }
+        }
+    }
+    integrity(&destination)?;
+    drop(destination);
+    file.sync_all()?;
+    Ok(())
+}
+/// A reader of the current schema. An older one needs an explicit upgrade first.
 pub(crate) fn open_reader_path(path: &Path) -> Result<Connection> {
+    let conn = open_read_only(path)?;
+    if schema::version(&conn)? < SCHEMA_VERSION {
+        return Err(upgrade_required());
+    }
+    Ok(conn)
+}
+fn open_read_only(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.execute_batch("PRAGMA query_only=ON; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA mmap_size=0;")?;
-    let application: i32 = conn.pragma_query_value(None, "application_id", |r| r.get(0))?;
-    let version: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    require(
-        application == APPLICATION_ID && version == SCHEMA_VERSION,
-        "DB_INCOMPATIBLE",
-        "Database identity/version is incompatible; it was not modified",
-    )?;
     Ok(conn)
 }
 pub(crate) fn integrity(conn: &Connection) -> Result<()> {

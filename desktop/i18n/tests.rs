@@ -448,7 +448,11 @@ fn every_text_found_by_its_words_is_still_what_huda_says() {
     ] {
         word(serde_json::to_value(status).unwrap());
     }
-    for setup in [crate::Setup::Initialize, crate::Setup::Restore] {
+    for setup in [
+        crate::Setup::Initialize,
+        crate::Setup::Restore,
+        crate::Setup::Upgrade,
+    ] {
         vocabulary.insert(crate::helper_error(b"", setup).message);
     }
     let known: BTreeSet<String> = KNOWN

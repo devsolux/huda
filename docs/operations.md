@@ -32,9 +32,13 @@ Model configuration is an explicit per-Core JSON input. A Core started on demand
 
 ## Database recovery and backup
 
-A new profile receives a Huda application ID and schema version atomically. An unknown/version-mismatched/corrupt existing database fails closed. No `DROP`, index-version wipe or automatic restore is used against authority. Readers are opened read-only/query-only; the application mutex is the sole writer dispatch boundary, with SQLite immediate transactions as the next consistency layer.
+A new profile receives a Huda application ID and schema version atomically. An unknown/corrupt existing database, or one of a newer schema, fails closed. No `DROP`, index-version wipe or automatic restore is used against authority. Readers are opened read-only/query-only; the application mutex is the sole writer dispatch boundary, with SQLite immediate transactions as the next consistency layer.
 
-The privileged `backup` handler takes a simple basename, creates a new private file, runs SQLite Backup, checks integrity and fsyncs. It never overwrites an existing backup. Backups are not inherently encrypted; they contain all profile data, including private assertions/captures. Protect them with OS disk encryption and private storage. Automatic restore, erasure and uninstall cleanup are deliberately absent. Restore/migration procedures need native tests and explicit retention-aware authorization; no old code edge is silently imported as truth.
+The privileged `backup` handler takes a simple basename, creates a new private file, runs SQLite Backup, checks integrity and fsyncs. It never overwrites an existing backup. Backups are not inherently encrypted; they contain all profile data, including private assertions/captures. Protect them with OS disk encryption and private storage.
+
+**Upgrading a profile.** A Core that finds the schema of an earlier Huda stops with `DB_UPGRADE_REQUIRED` and changes nothing. `huda upgrade`, or **Upgrade Profile** in the desktop, brings the profile up to date, and nothing else does. It runs under the Core lease, as `huda init` does, so it is no Core, MCP or REST operation: quit the AI clients that use Huda first. It checks the database, copies it to `backup-schema-<version>-<time>.db` in the profile folder, checks the copy, and only then runs the missing steps in one transaction, which ends with another integrity check. A step that fails leaves the old schema, and the backup stays. The upgrade is recorded as `upgrade_schema` under the actor `@local-operator`. To go back to the earlier Huda, stop every Core and replace `huda.db` with that backup by hand, without `huda.db-wal` and `huda.db-shm`; what was written since is then lost.
+
+Automatic restore, erasure and uninstall cleanup are deliberately absent. Restore/migration procedures need native tests and explicit retention-aware authorization; no old code edge is silently imported as truth.
 
 ## Manual review
 
