@@ -378,7 +378,9 @@ impl Store {
                 .collect();
             relation.relation_version_id = stable_id("rv-visible", &(&relation.relation_id, ids))?;
         }
-        let mut stmt=tx.prepare("SELECT e.entity_id,e.namespace,e.kind,e.canonical_key,l.label,l.tx_tick FROM entities e JOIN entity_labels l ON l.entity_id=e.entity_id WHERE l.scope IN (SELECT value FROM json_each(?1)) AND l.tx_tick<=?2 ORDER BY e.entity_id,l.label LIMIT ?3")?;
+        // The first label is what a person reads. An entity's name is stored before its aliases,
+        // so that order is kept. A Wikidata item without a label yet is named by its ID.
+        let mut stmt=tx.prepare("SELECT e.entity_id,e.namespace,e.kind,e.canonical_key,l.label,l.tx_tick FROM entities e JOIN entity_labels l ON l.entity_id=e.entity_id WHERE l.scope IN (SELECT value FROM json_each(?1)) AND l.tx_tick<=?2 ORDER BY e.entity_id,(e.namespace='wikidata' AND l.label=e.canonical_key),l.rowid LIMIT ?3")?;
         let mut rows = stmt.query(params![scopes, at, (MAX_ENTITIES * 17 + 1) as u64])?;
         let mut entities: BTreeMap<String, EntityView> = BTreeMap::new();
         let mut label_rows = 0;
@@ -479,8 +481,16 @@ impl Store {
             .into_iter()
             .filter(|e| relevant.contains(&e.entity_id))
             .collect();
-        let truncated = truncated || entities.len() > request.limit;
-        entities.truncate(request.limit);
+        // A relation whose parties have no name says nothing, so the limit cuts only the others.
+        let parties: BTreeSet<_> = relations
+            .iter()
+            .flat_map(|r| entity_ids(&r.relation))
+            .collect();
+        entities.sort_by_key(|e| !parties.contains(&e.entity_id));
+        let named = entities.partition_point(|e| parties.contains(&e.entity_id));
+        let limit = request.limit.max(named);
+        let truncated = truncated || entities.len() > limit;
+        entities.truncate(limit);
         Ok(ExploreResponse {
             entities,
             relations,

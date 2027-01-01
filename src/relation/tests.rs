@@ -554,6 +554,25 @@ fn explore_discloses_entities_dropped_by_the_limit() {
     assert!(response.truncated);
 }
 #[test]
+fn explore_names_every_party_of_the_relations_it_returns() {
+    let mut f = Fixture::new();
+    f.store
+        .assert_relation(&f.caller, f.request("manual"))
+        .unwrap();
+    for i in 0..20 {
+        f.entity(&format!("other-{i}"), &format!("Other {i}"));
+    }
+    let request = serde_json::from_value(json!({ "limit": 1 })).unwrap();
+    let response = f.store.explore(&f.caller, request).unwrap();
+    assert!(response.truncated);
+    for value in response.relations[0].relation.roles.values().flatten() {
+        let RoleValue::Entity { entity_id } = value else {
+            unreachable!()
+        };
+        assert!(response.entities.iter().any(|e| &e.entity_id == entity_id));
+    }
+}
+#[test]
 fn a_snapshot_tick_reads_the_same_snapshot_again() {
     let mut f = Fixture::new();
     let gone = f
@@ -596,6 +615,42 @@ fn a_snapshot_tick_reads_the_same_snapshot_again() {
     let now = read_twice(&mut f);
     let mut assertions = now.relations.iter().flat_map(|r| &r.assertions);
     assert!(assertions.any(|a| a.stale));
+}
+#[test]
+fn an_entity_reads_as_its_name_and_not_as_an_alias() {
+    let mut f = Fixture::new();
+    let epoch = f.store.epochs().unwrap().policy;
+    let mut labels = |namespace: &str, key: &str, names: &[(&str, &[&str])]| {
+        let mut id = String::new();
+        for (name, aliases) in names {
+            let request = EntityRequest {
+                entity: EntityInput {
+                    namespace: namespace.into(),
+                    kind: "concept".into(),
+                    canonical_key: key.into(),
+                    name: (*name).into(),
+                    aliases: aliases.iter().map(ToString::to_string).collect(),
+                },
+                scope: "local".into(),
+                expected_policy_epoch: epoch,
+            };
+            id = f.store.upsert_entity(&f.caller, request).unwrap();
+        }
+        let entities = f.store.visible_entities(&f.caller).unwrap();
+        let entity = entities.into_iter().find(|e| e.entity_id == id);
+        entity.unwrap().labels
+    };
+    let states = labels("demo", "us", &[("United States", &["America", "USA"])]);
+    assert_eq!(states, ["United States", "America", "USA"]);
+    let rust = labels("demo", "Rust", &[("Rust", &["Ferris"])]);
+    assert_eq!(rust, ["Rust", "Ferris"]);
+    // An item that was only a reference is known by its ID until its label is read.
+    let item = labels(
+        "wikidata",
+        "Q11982",
+        &[("Q11982", &[]), ("photosynthesis", &[])],
+    );
+    assert_eq!(item, ["photosynthesis", "Q11982"]);
 }
 #[test]
 fn cancelling_a_job_keeps_its_committed_source_report() {
