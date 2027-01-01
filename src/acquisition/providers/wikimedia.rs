@@ -293,15 +293,7 @@ impl Wikimedia {
             self.read(
                 "www.wikidata.org",
                 &["w", "api.php"],
-                &[
-                    ("action", "wbsearchentities"),
-                    ("search", public_term),
-                    ("language", language),
-                    ("type", "item"),
-                    ("limit", "3"),
-                    ("format", "json"),
-                    ("maxlag", "5"),
-                ],
+                &item_search(language, public_term),
                 policy,
                 budget,
                 checkpoint,
@@ -538,6 +530,20 @@ impl Wikimedia {
         Ok(properties)
     }
 }
+/// Searches items by label. `language` chooses only what is searched; the labels of the result are
+/// in `uselang`, which is English unless it is given.
+fn item_search<'a>(language: &'a str, term: &'a str) -> [(&'static str, &'a str); 8] {
+    [
+        ("action", "wbsearchentities"),
+        ("search", term),
+        ("language", language),
+        ("uselang", language),
+        ("type", "item"),
+        ("limit", "3"),
+        ("format", "json"),
+        ("maxlag", "5"),
+    ]
+}
 /// A read that got no whole answer. A timeout ends an expansion with its report kept; any other
 /// failure fails the job.
 fn unanswered(timed_out: bool) -> Error {
@@ -692,6 +698,17 @@ mod tests {
         assert_eq!(error.code, "RATE_LIMITED");
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(budget.requests, 0);
+    }
+    #[test]
+    fn labels_come_back_in_the_language_that_is_searched() {
+        let parameters = item_search("de", "Photosynthese");
+        for expected in [
+            ("search", "Photosynthese"),
+            ("language", "de"),
+            ("uselang", "de"),
+        ] {
+            assert!(parameters.contains(&expected), "{expected:?}");
+        }
     }
     #[test]
     fn identifiers_are_not_urls() {

@@ -42,9 +42,12 @@ pub(crate) fn mappable_properties(item: &Value, limit: usize) -> Vec<String> {
     pids.into_iter().take(limit).cloned().collect()
 }
 
+/// `found_as` is the label that the search found the item by. It names an item that has no label of
+/// its own in `language`, where the search shows the one of another language.
 pub(crate) fn wikidata(
     capture: &Capture,
     language: &str,
+    found_as: &str,
     properties: &[PropertyMetadata],
 ) -> Result<(ExtractedData, Vec<(String, Value)>)> {
     let item = &capture.payload;
@@ -53,7 +56,7 @@ pub(crate) fn wikidata(
         .and_then(Value::as_str)
         .filter(|id| external_id(id, b'Q'))
         .ok_or_else(|| Error::invalid("Capture is not a Wikidata item"))?;
-    let subject = item_entity(qid, label(item, language).unwrap_or(qid));
+    let subject = item_entity(qid, label(item, language).unwrap_or(found_as));
     let subject_id = subject.id()?;
     let mut entities = BTreeMap::from([(qid.to_owned(), subject)]);
     let mut assertions = Vec::new();
@@ -235,10 +238,20 @@ mod tests {
             label: "instance of".into(),
             sha256: "0".repeat(64),
         };
-        let (data, proposals) = wikidata(&capture, "en", &[property]).unwrap();
+        let (data, proposals) = wikidata(&capture, "en", "New York City", &[property]).unwrap();
         assert_eq!(data.assertions.len(), 1);
         assert_eq!(data.assertions[0].anchor, "Q60/P31/q60$5083E43C");
         assert_eq!(proposals.len(), 127);
+    }
+
+    #[test]
+    fn an_item_without_a_label_in_the_language_has_the_name_it_was_found_by() {
+        let capture = Capture::local("1".into(), item()).unwrap();
+        for (language, name) in [("en", "New York City"), ("tr", "New York")] {
+            let (data, _) = wikidata(&capture, language, "New York", &[]).unwrap();
+            assert_eq!(data.entities[0].canonical_key, "Q60");
+            assert_eq!(data.entities[0].name, name);
+        }
     }
 
     #[test]
@@ -254,7 +267,7 @@ mod tests {
             sha256: "0".repeat(64),
         };
         assert!(
-            wikidata(&capture, "en", &[property])
+            wikidata(&capture, "en", "New York City", &[property])
                 .unwrap()
                 .0
                 .assertions

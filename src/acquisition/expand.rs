@@ -302,7 +302,7 @@ pub(crate) fn run(
             // Never resolve an ambiguous label by taking the first search hit.
             let exact: Vec<_> = candidates
                 .into_iter()
-                .filter(|c| c.label.eq_ignore_ascii_case(&term))
+                .filter(|c| c.label.to_lowercase() == term.to_lowercase())
                 .collect();
             if exact.len() != 1 {
                 stop = if exact.is_empty() {
@@ -364,7 +364,8 @@ pub(crate) fn run(
                         break 'rounds;
                     }
                 };
-                let (data, raw) = structured::wikidata(&capture, language, &properties)?;
+                let (data, raw) =
+                    structured::wikidata(&capture, language, &candidate.label, &properties)?;
                 (data, properties, raw, false)
             } else {
                 if !app.model.available() {
