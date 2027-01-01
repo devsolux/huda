@@ -69,18 +69,6 @@ waits for a maintainer decision. Nothing here is a qualified result.
 - **Recommendation:** the admitted types. Admission already defines which types a source may
   publish.
 
-## 8. Entities from sources that publish only proposals
-
-- **Evidence:** `publish_source` inserts a batch's entities and labels before admission is
-  considered. Entities from a source whose assertions all stay proposals still become
-  searchable and model-visible, and labels are never withdrawn with their source.
-- **Options:**
-  - Insert entities only when an assertion that references them is active.
-  - Mark labels with their source and hide them when no active assertion remains.
-- **Constraint:** both change what `explore` and goal-seed resolution see.
-- **Recommendation:** source-marked labels. Withdrawal stays non-destructive, because labels
-  are hidden rather than erased.
-
 ## 9. MCP clients that open with `initialize`
 
 - **Evidence:** measured on 2026-11-06 in a disposable home and profile. Claude Code 2.1.282

@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_ASSERTIONS: usize = 4000;
 const MAX_ENTITIES: usize = 2000;
+/// A name and 16 aliases for each entity.
+const MAX_LABELS: usize = MAX_ENTITIES * 17;
 const MAX_VISITED: usize = 512;
 const MAX_FANOUT: usize = 64;
 
@@ -378,40 +380,42 @@ impl Store {
                 .collect();
             relation.relation_version_id = stable_id("rv-visible", &(&relation.relation_id, ids))?;
         }
-        // The first label is what a person reads. An entity's name is stored before its aliases,
-        // so that order is kept. A Wikidata item without a label yet is named by its ID.
-        let mut stmt=tx.prepare("SELECT e.entity_id,e.namespace,e.kind,e.canonical_key,l.label,l.tx_tick FROM entities e JOIN entity_labels l ON l.entity_id=e.entity_id WHERE l.scope IN (SELECT value FROM json_each(?1)) AND l.tx_tick<=?2 ORDER BY e.entity_id,(e.namespace='wikidata' AND l.label=e.canonical_key),l.rowid LIMIT ?3")?;
-        let mut rows = stmt.query(params![scopes, at, (MAX_ENTITIES * 17 + 1) as u64])?;
-        let mut entities: BTreeMap<String, EntityView> = BTreeMap::new();
-        let mut label_rows = 0;
-        while let Some(row) = rows.next()? {
-            caller.check()?;
-            // The query fetches one row past the label cap to disclose dropped labels.
-            label_rows += 1;
-            if label_rows > MAX_ENTITIES * 17 {
-                truncated = true;
-                break;
-            }
-            let id: String = row.get(0)?;
-            if !entities.contains_key(&id) && entities.len() >= MAX_ENTITIES {
-                truncated = true;
-                break;
-            }
-            visible_tick = visible_tick.max(row.get::<_, u64>(5)?);
-            let entry = entities.entry(id.clone()).or_insert(EntityView {
-                entity_id: id,
-                namespace: row.get(1)?,
-                kind: row.get(2)?,
-                canonical_key: row.get(3)?,
-                labels: Vec::new(),
-            });
-            let label: String = row.get(4)?;
-            if !entry.labels.contains(&label) {
-                entry.labels.push(label);
+        // What a source calls an entity counts while one of its assertions above names it.
+        let mut named = BTreeSet::new();
+        let mut vouched = BTreeSet::new();
+        for view in relations.values() {
+            for value in view.relation.roles.values().flatten() {
+                let RoleValue::Entity { entity_id } = value else {
+                    continue;
+                };
+                named.insert(entity_id);
+                for assertion in &view.assertions {
+                    if let Some(source) = &assertion.origin.source_key {
+                        vouched.insert((entity_id, &assertion.scope, source));
+                    }
+                }
             }
         }
-        drop(rows);
+        // The first label is what a person reads. An entity's name is stored before its aliases,
+        // so that order is kept. A Wikidata item without a label yet is named by its ID.
+        let limit = (MAX_LABELS + 1) as u64;
+        let mut entities = BTreeMap::new();
+        let mut stmt=tx.prepare("SELECT e.entity_id,e.namespace,e.kind,e.canonical_key,l.label,CASE WHEN l.direct_tick<=?2 THEN l.direct_tick ELSE (SELECT min(s.tx_tick) FROM entity_label_sources s WHERE s.entity_id=l.entity_id AND s.scope=l.scope AND s.label=l.label AND s.tx_tick<=?2 AND (s.entity_id,s.scope,s.source_key) IN (SELECT value->>0,value->>1,value->>2 FROM json_each(?4))) END AS shown_since FROM entities e JOIN entity_labels l ON l.entity_id=e.entity_id WHERE l.scope IN (SELECT value FROM json_each(?1)) AND shown_since IS NOT NULL ORDER BY e.entity_id,(e.namespace='wikidata' AND l.label=e.canonical_key),l.rowid LIMIT ?3")?;
+        let rows = stmt.query(params![scopes, at, limit, serde_json::to_string(&vouched)?])?;
+        let (since, cut) = collect_labels(caller, rows, &mut entities)?;
+        visible_tick = visible_tick.max(since);
+        truncated |= cut;
         drop(stmt);
+        // Somebody else can name an entity that only an unreviewed source describes. It is shown
+        // under that name then, so that no party of a visible relation is nameless.
+        named.retain(|id| !entities.contains_key(*id));
+        if !named.is_empty() {
+            let mut stmt=tx.prepare("SELECT e.entity_id,e.namespace,e.kind,e.canonical_key,l.label,l.tx_tick FROM entities e JOIN entity_labels l ON l.entity_id=e.entity_id WHERE l.scope IN (SELECT value FROM json_each(?1)) AND l.tx_tick<=?2 AND l.entity_id IN (SELECT value FROM json_each(?4)) ORDER BY e.entity_id,(e.namespace='wikidata' AND l.label=e.canonical_key),l.rowid LIMIT ?3")?;
+            let rows = stmt.query(params![scopes, at, limit, serde_json::to_string(&named)?])?;
+            let (since, cut) = collect_labels(caller, rows, &mut entities)?;
+            visible_tick = visible_tick.max(since);
+            truncated |= cut;
+        }
         tx.commit()?;
         Ok(Snapshot {
             entities: entities.into_values().collect(),
@@ -998,6 +1002,37 @@ fn entity_ids(input: &RelationInput) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+/// Adds each label to its entity, up to the bounds. The queries fetch one row past the label
+/// bound, to disclose dropped labels. Returns the latest tick read, and whether a bound was met.
+fn collect_labels(
+    caller: &Caller,
+    mut rows: rusqlite::Rows<'_>,
+    entities: &mut BTreeMap<String, EntityView>,
+) -> Result<(u64, bool)> {
+    let mut latest = 0;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        caller.check()?;
+        count += 1;
+        let id: String = row.get(0)?;
+        if count > MAX_LABELS || (!entities.contains_key(&id) && entities.len() >= MAX_ENTITIES) {
+            return Ok((latest, true));
+        }
+        latest = latest.max(row.get::<_, u64>(5)?);
+        let entry = entities.entry(id.clone()).or_insert(EntityView {
+            entity_id: id,
+            namespace: row.get(1)?,
+            kind: row.get(2)?,
+            canonical_key: row.get(3)?,
+            labels: Vec::new(),
+        });
+        let label: String = row.get(4)?;
+        if !entry.labels.contains(&label) {
+            entry.labels.push(label);
+        }
+    }
+    Ok((latest, false))
 }
 fn has_entity(input: &RelationInput, id: &str) -> bool {
     input

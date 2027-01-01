@@ -187,6 +187,19 @@ class AuthoritySQL(unittest.TestCase):
             with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
                 self.db.execute(insert, row)
 
+    def test_a_label_changes_only_by_being_given_directly_once(self) -> None:
+        self.db.execute("INSERT INTO sources VALUES ('s','owner','local','{}',1,'r',0)")
+        self.db.execute("INSERT INTO entity_labels(entity_id,scope,label,actor,tx_tick) VALUES ('a','local','A','owner',1)")
+        self.db.execute("INSERT INTO entity_label_sources VALUES ('a','local','A','s',1)")
+        for change in ("UPDATE entity_labels SET label='B'", "UPDATE entity_labels SET tx_tick=2", "UPDATE entity_labels SET direct_tick=NULL",
+                       "DELETE FROM entity_labels", "UPDATE entity_label_sources SET source_key='t'", "DELETE FROM entity_label_sources",
+                       "INSERT INTO entity_label_sources VALUES ('a','local','B','s',1)"):
+            with self.subTest(change=change), self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(change)
+        self.db.execute("UPDATE entity_labels SET direct_tick=3")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE entity_labels SET direct_tick=4")
+
     def test_registry_versions_are_immutable(self) -> None:
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE relation_types SET definition_json='{\"changed\":true}'")

@@ -72,7 +72,7 @@ impl Store {
         request.entity.validate()?;
         let tx = self.begin(caller, request.expected_policy_epoch)?;
         let t = tick(&tx)?;
-        let id = insert_entity(&tx, caller, &request.scope, &request.entity, t)?;
+        let id = insert_entity(&tx, caller, &request.scope, &request.entity, None, t)?;
         audit(&tx, t, caller, "upsert_entity", &id)?;
         caller.check()?;
         tx.commit()?;
@@ -364,7 +364,14 @@ impl Store {
                 "PERMISSION_DENIED",
                 "Source cannot publish into this entity namespace",
             )?;
-            insert_entity(&tx, caller, &policy.scope, entity, t)?;
+            insert_entity(
+                &tx,
+                caller,
+                &policy.scope,
+                entity,
+                Some(&batch.source_key),
+                t,
+            )?;
         }
         let active = if batch.semantic {
             policy.auto_admit_semantic
@@ -728,11 +735,14 @@ pub(crate) fn source_policy(conn: &Connection, key: &str) -> Result<(SourcePolic
     )?;
     Ok((serde_json::from_str(&policy)?, generation))
 }
-pub(crate) fn insert_entity(
+/// Stores an entity and its names. `source` is the one they were read from, or nobody when the
+/// caller gives them directly: only such a name is shown without an assertion that vouches for it.
+fn insert_entity(
     conn: &Connection,
     caller: &Caller,
     scope: &str,
     input: &EntityInput,
+    source: Option<&str>,
     t: u64,
 ) -> Result<String> {
     input.validate()?;
@@ -745,6 +755,11 @@ pub(crate) fn insert_entity(
     conn.execute("INSERT OR IGNORE INTO entities(entity_id,namespace,kind,canonical_key,created_tick) VALUES(?1,?2,?3,?4,?5)",params![id,input.namespace,input.kind,input.canonical_key,t])?;
     for label in std::iter::once(&input.name).chain(input.aliases.iter()) {
         conn.execute("INSERT OR IGNORE INTO entity_labels(entity_id,scope,label,actor,tx_tick) VALUES(?1,?2,?3,?4,?5)",params![id,scope,label,caller.actor,t])?;
+        if let Some(source) = source {
+            conn.execute("INSERT OR IGNORE INTO entity_label_sources(entity_id,scope,label,source_key,tx_tick) VALUES(?1,?2,?3,?4,?5)",params![id,scope,label,source,t])?;
+        } else {
+            conn.execute("UPDATE entity_labels SET direct_tick=?4 WHERE entity_id=?1 AND scope=?2 AND label=?3 AND direct_tick IS NULL",params![id,scope,label,t])?;
+        }
     }
     Ok(id)
 }

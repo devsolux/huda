@@ -48,7 +48,7 @@ A publication that would pass the quota fails with `QUOTA_EXCEEDED` and changes 
 
 ## Manual review
 
-A source without auto-admission publishes each new statement as `proposed`. `review_assertion` with the assertion's ID and version, the policy epoch and `approve` makes it `active` or `rejected`.
+A source without auto-admission publishes each new statement as `proposed`. `review_assertion` with the assertion's ID and version, the policy epoch and `approve` makes it `active` or `rejected`. Until then the names that only this source gives its entities are not shown, searched or given to a model; `explore` with `include_proposed` shows them. The same holds for an import that lists an entity without a statement about it: name such an entity with `upsert_entity`.
 
 The next import does not change a reviewed assertion. It stays as it is, a fact goes stale, and the new reading waits as a refresh. (A rejected assertion waits for review even when its source has auto-admission.) `list_proposals` lists refreshes first, each with its `payload` and the assertion's `assertion_version` and `assertion_status`. To decide one, call `review_assertion` with `payload.assertion_id`, that version and the `proposal_id`. Approving it makes the assertion active at the new revision; rejecting it makes the assertion rejected, also one that was active. To keep an active fact as it is, stale, leave its refresh undecided.
 

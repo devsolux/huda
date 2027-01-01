@@ -8,10 +8,11 @@ use rusqlite::{Connection, TransactionBehavior};
 pub const APPLICATION_ID: i32 = 0x48554441; // "HUDA"
 /// One step per schema version: step N turns schema N-1 into schema N. A new database runs them
 /// all. A step that was released never changes; the next change of the schema is a new step.
-pub const MIGRATIONS: [&str; 3] = [
+pub const MIGRATIONS: [&str; 4] = [
     include_str!("../../migrations/0001_authority.sql"),
     include_str!("../../migrations/0002_relation_lookup.sql"),
     include_str!("../../migrations/0003_storage_growth.sql"),
+    include_str!("../../migrations/0004_label_sources.sql"),
 ];
 pub const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 
@@ -111,6 +112,10 @@ mod tests {
     const CAPTURES: [&str; 2] = [r#"{"text":"ä"}"#, r#"{"text":"two"}"#];
     const PROPOSAL: &str = r#"{"type":"unknown"}"#;
     const RESULT: &str = r#"{"generation":1}"#;
+    fn published_bytes() -> u64 {
+        let captures: usize = CAPTURES.iter().map(|capture| capture.len()).sum();
+        (captures + PROPOSAL.len() + RESULT.len()) as u64
+    }
 
     /// A profile as an earlier Huda left it at schema `at`: two principals, one entity, and what
     /// `owner` published from one source.
@@ -156,6 +161,14 @@ mod tests {
             conn.execute(
                 "INSERT INTO write_events VALUES(?1,?1,'owner','publish_source','src')",
                 [tick],
+            )
+            .unwrap();
+        }
+        // Since schema 3 a publication counts what it stores.
+        if at >= 3 {
+            conn.execute(
+                "UPDATE principals SET stored_bytes=?1 WHERE actor='owner'",
+                [published_bytes()],
             )
             .unwrap();
         }
@@ -206,18 +219,26 @@ mod tests {
                 assert_eq!(mode & 0o777, 0o600);
             }
 
-            let store = Store::open(profile.clone()).unwrap();
+            let mut store = Store::open(profile.clone()).unwrap();
             assert!(store.has_principals().unwrap());
             let label: String = store
                 .conn
                 .query_row("SELECT label FROM entity_labels", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(label, "A");
+            // A name that was shown before is still shown.
+            let owner = crate::relation::Caller {
+                actor: "owner".into(),
+                read_scopes: ["local".into()].into(),
+                write_scopes: [].into(),
+                permissions: ["read".into()].into(),
+                deadline_ms: crate::relation::now_ms() + 30_000,
+                cancelled: Default::default(),
+            };
+            assert_eq!(store.visible_entities(&owner).unwrap()[0].labels, ["A"]);
             // What was published before counts toward the quota of whoever published it.
             let used = |actor: &str| store.storage_usage(actor).unwrap().stored_bytes;
-            let stored: usize = CAPTURES.iter().map(|capture| capture.len()).sum();
-            let other = PROPOSAL.len() + RESULT.len();
-            assert_eq!((used("owner"), used("mcp")), ((stored + other) as u64, 0));
+            assert_eq!((used("owner"), used("mcp")), (published_bytes(), 0));
             let actor: String = store
                 .conn
                 .query_row(

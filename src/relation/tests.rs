@@ -2117,6 +2117,115 @@ fn content_captured_again_is_published_but_not_stored_again() {
     assert_eq!(latest.payload, serde_json::to_value(f.data()).unwrap());
 }
 #[test]
+fn a_name_from_a_source_is_shown_while_the_source_has_an_active_statement_about_it() {
+    let mut f = Fixture::new();
+    f.admit(false);
+    let entity = |key: &str, name: &str| EntityInput {
+        namespace: "demo".into(),
+        kind: "concept".into(),
+        canonical_key: key.into(),
+        name: name.into(),
+        aliases: vec![],
+    };
+    let postgres = entity("read", "Read name");
+    let id = postgres.id().unwrap();
+    // The source also has another name for an entity that the owner named.
+    let known = entity("project-a", "Injected name");
+    let known_id = known.id().unwrap();
+    let mut data = f.data();
+    data.entities = vec![postgres.clone(), known, entity("alone", "Never named")];
+    let party = RoleValue::Entity {
+        entity_id: id.clone(),
+    };
+    let roles = &mut data.assertions[0].relation.roles;
+    roles.insert("dependency".into(), vec![party.clone()]);
+    let names = |f: &mut Fixture, tx_as_of: Option<u64>, include_proposed: bool| {
+        let request: super::query::ExploreRequest = serde_json::from_value(
+            json!({"tx_as_of": tx_as_of, "include_proposed": include_proposed}),
+        )
+        .unwrap();
+        let shown = f.store.explore(&f.caller, request).unwrap();
+        let labels = |id: &str| {
+            let entity = shown.entities.iter().find(|e| e.entity_id == id);
+            entity.map_or(Vec::new(), |e| e.labels.clone())
+        };
+        assert!(
+            shown
+                .entities
+                .iter()
+                .all(|e| !e.labels.contains(&"Never named".to_owned()))
+        );
+        (labels(&id), labels(&known_id), shown.snapshot_tick)
+    };
+    let own = names(&mut f, None, false).1;
+    assert!(!own.is_empty());
+    let with_injected = [own.clone(), vec!["Injected name".to_owned()]].concat();
+    let none = Vec::<String>::new();
+
+    // Proposals make nothing searchable, unless they are asked for.
+    let batch = f.batch("1", 0, false, data.clone());
+    let proposed = f.store.publish_source(&f.caller, batch).unwrap().published[0].clone();
+    let (read, known, before) = names(&mut f, None, false);
+    assert_eq!((&read, &known), (&none, &own));
+    let (read, known, _) = names(&mut f, None, true);
+    assert_eq!(
+        (read, known),
+        (vec!["Read name".into()], with_injected.clone())
+    );
+    assert!(
+        f.store
+            .visible_entities(&f.caller)
+            .unwrap()
+            .iter()
+            .all(|e| e.entity_id != id)
+    );
+
+    // An approval does, and the tick of that snapshot shows the same again.
+    f.review(&proposed.assertion_id, 1, None, true).unwrap();
+    let (read, known, approved) = names(&mut f, None, false);
+    assert_eq!(
+        (&read[..], &known),
+        (&["Read name".to_owned()][..], &with_injected)
+    );
+    assert_eq!(
+        names(&mut f, Some(approved), false),
+        (read, known, approved)
+    );
+    assert_eq!(names(&mut f, Some(before), false).0, none);
+
+    // Withdrawing the source takes its names away again, but not the history.
+    let request = WithdrawSourceRequest {
+        source_key: "source-json".into(),
+        expected_generation: 1,
+        expected_policy_epoch: f.store.epochs().unwrap().policy,
+    };
+    f.store.withdraw_source(&f.caller, request).unwrap();
+    let (read, known, _) = names(&mut f, None, false);
+    assert_eq!((read, known), (none, own.clone()));
+    let (read, _, _) = names(&mut f, Some(approved), false);
+    assert_eq!(read, ["Read name"]);
+
+    // A party of somebody else's statement is never nameless, but takes no other name from it.
+    let mut request = f.request("direct");
+    request
+        .relation
+        .roles
+        .insert("dependency".into(), vec![party]);
+    f.store.assert_relation(&f.caller, request).unwrap();
+    let (read, known, tick) = names(&mut f, None, false);
+    assert_eq!((&read[..], &known), (&["Read name".to_owned()][..], &own));
+    assert_eq!(names(&mut f, Some(tick), false), (read, known, tick));
+
+    // A name that is given directly needs no statement.
+    let request = EntityRequest {
+        entity: entity("project-a", "Injected name"),
+        scope: "local".into(),
+        expected_policy_epoch: f.store.epochs().unwrap().policy,
+    };
+    f.store.upsert_entity(&f.caller, request).unwrap();
+    assert_eq!(names(&mut f, None, false).1, with_injected);
+}
+#[test]
 fn one_invalid_statement_costs_a_model_or_connector_batch_only_that_statement() {
     let mut f = Fixture::new();
     f.admit(true);
