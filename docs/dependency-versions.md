@@ -20,8 +20,9 @@ there. RUSTSEC-2026-0592, published later against `url`, is fixed by the
 [2026-12-04 security update](#2026-12-04-security-update), which lists the four warnings that
 remain. The same day the lock was resolved from scratch for the
 [2026-12-04 upgrade](#2026-12-04-upgrade); three of those warnings remain, and the same three
-after the [2026-12-11 update](#2026-12-11-update) and the
-[2026-12-22 update](#2026-12-22-update). This is a tool finding, not a security certification.
+after the [2026-12-11 update](#2026-12-11-update), the
+[2026-12-22 update](#2026-12-22-update) and the
+[2027-01-01 dependency update](#2027-01-01-dependency-update). This is a tool finding, not a security certification.
 
 ## Required desktop and shared stack
 
@@ -34,14 +35,14 @@ after the [2026-12-11 update](#2026-12-11-update) and the
 | sys-locale / unicode-bidi | 0.3.2 / 0.3.18, desktop only | https://docs.rs/sys-locale/latest/sys_locale/ · https://docs.rs/unicode-bidi/latest/unicode_bidi/ |
 | ICU4X: icu_locale_core, icu_plurals, icu_decimal | 2.4.0, desktop only | https://docs.rs/icu_plurals/latest/icu_plurals/ · https://docs.rs/icu_decimal/latest/icu_decimal/ |
 | pulldown-cmark | 0.13.6, desktop builds only (`build.rs`) | https://docs.rs/pulldown-cmark/latest/pulldown_cmark/ |
-| reqwest | 0.13.5 | https://docs.rs/reqwest/latest/reqwest/ |
+| reqwest | 0.13.6 | https://docs.rs/reqwest/latest/reqwest/ |
 | keyring | 4.2.0, `v1` facade | https://docs.rs/keyring/latest/keyring/v1/ |
 | rusqlite | 0.44.0, bundling SQLite 3.55.0 | https://docs.rs/rusqlite/latest/rusqlite/ |
-| serde / serde_json | 1.0.230 / 1.0.157 | https://docs.rs/serde/latest/serde/ · https://docs.rs/serde_json/latest/serde_json/ |
+| serde / serde_json | 1.0.230 / 1.0.158 | https://docs.rs/serde/latest/serde/ · https://docs.rs/serde_json/latest/serde_json/ |
 | blake3 / sha2 | 1.8.9 / 0.11.3 | https://docs.rs/blake3/latest/blake3/ · https://docs.rs/sha2/latest/sha2/ |
 | getrandom / clap | 0.4.4 / 4.6.10 | https://docs.rs/getrandom/latest/getrandom/ · https://docs.rs/clap/latest/clap/ |
 | schemars / httparse | 1.2.3 / 1.10.1 | https://docs.rs/schemars/latest/schemars/ · https://docs.rs/httparse/latest/httparse/ |
-| jsonc-parser / toml_edit | 0.34.2 / 0.25.22 | https://docs.rs/jsonc-parser/latest/jsonc_parser/ · https://docs.rs/toml_edit/latest/toml_edit/ |
+| jsonc-parser / toml_edit | 0.35.0 / 0.25.22 | https://docs.rs/jsonc-parser/latest/jsonc_parser/ · https://docs.rs/toml_edit/latest/toml_edit/ |
 | Windows bindings / resources | windows-sys 0.101.0 / winresource 0.1.34 | https://docs.rs/windows-sys/latest/windows_sys/ · https://docs.rs/winresource/latest/winresource/ |
 | Test fixtures | tempfile 3.27.0 | https://docs.rs/tempfile/latest/tempfile/ |
 | Optional `code-adapter` parser | tree-sitter 0.27.3 (grammars below) | https://github.com/tree-sitter/tree-sitter/releases/tag/v0.27.3 |
@@ -59,9 +60,9 @@ for native architecture, not merely an unqualified `-latest` string.
 Exact dependency pins satisfy the requested minimum auto-launch/tray versions while avoiding
 unreviewed future breaking changes. The optional `code-adapter` grammars are **not required by
 the shipped desktop feature set**; they use compatible ranges at their current release lines:
-javascript, go, python and css 0.25.0, c 0.24.2, php 0.26.0, bash 0.25.1, swift 0.7.4,
+javascript, go, python and css 0.25.0, c 0.24.2, php 0.26.0, bash 0.25.1, swift 0.7.8,
 markdown 0.5.4, dart-orchard 0.7.1, typescript 0.23.2, rust 0.24.2, java 0.23.5, cpp 0.23.4,
-html 0.23.2, c-sharp 0.25.1, kotlin-ng 1.1.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
+html 0.23.2, c-sharp 0.25.2, kotlin-ng 1.2.0, ruby 0.23.1 and json 0.24.8. `libc` and optional
 `anyhow` retain compatible ranges which the real lock must resolve. The package/MCP/OpenAPI/schema version contracts are
 not dependency-update knobs: MCP 2026-07-28 and OpenAPI 3.1.2. The product version is in `Cargo.toml`.
 
@@ -874,3 +875,42 @@ heading inside code or a quotation must not end them. The lock gains two package
   all features (536 library, 130 desktop, 16 integration).
 - `cargo audit` reports the same three warnings as before and no vulnerability.
 - Linux, Windows and Intel macOS were not built. `make ci`, `make security` and `make audit` did not run.
+
+## 2027-01-01 dependency update
+
+`cargo update` on the committed lock with Rust 1.101.0, and three exact pins moved to their latest
+release. 38 packages move and two are added (578 entries, `cargo metadata --locked` clean). Every other
+direct dependency, the toolchain, Python and the 13 pinned actions and tools were already at their latest
+release.
+
+**Direct pins.**
+- **reqwest** 0.13.5 → 0.13.6: the blocking client returns a response that arrives before the whole
+  request is sent, with fixes for retries and proxies. Huda sets no proxy and no retry. It brings
+  tower-http 0.7.1.
+- **serde_json** 1.0.157 → 1.0.158: fixes for map keys in `to_value`, and a parser that hit its
+  recursion limit can be used again.
+- **jsonc-parser** 0.34.2 → 0.35.0, which edits the JSON configuration of AI clients: a new tree with
+  fixes for commas, indentation and comments. It refuses raw control characters in strings and nesting
+  deeper than 512. Huda's calls compile unchanged. About 26,000 generated and 70 written files went
+  through Huda's edits with both versions, and none came out worse.
+
+**Grammars of the optional `code-adapter`.** tree-sitter-swift 0.7.4 → 0.7.8, tree-sitter-c-sharp
+0.25.1 → 0.25.2 and tree-sitter-kotlin-ng 1.1.0 → 1.2.0.
+
+**Other locked packages.** anyhow 1.0.106, async-trait 0.1.96, bitflags 2.13.4, cc 1.16.0, error-code
+3.4.1, flate2 1.2.0, hyper-util 0.1.23, keyring-core 1.1.1, num_enum 0.7.7, pastey 0.2.4, proc-macro2
+1.0.113, pxfm 0.2.5, ryu 1.0.24, smallvec 1.16.8, syn 3.0.15, thiserror 2.0.30, tokio 1.55.1, uuid
+1.30.1, zbus 5.19.3, zvariant 5.15.3, and the wasm-bindgen family, js-sys and web-sys, which no shipped
+target compiles. adler32furious 0.1.3 and sirocco 0.4.3 are optional parts of flate2 1.2.0, which no
+build of Huda compiles.
+
+**Verification** with this lock and Rust 1.101.0:
+- On native `aarch64-apple-darwin`, from an emptied build folder: rustfmt, strict Clippy with all
+  features, the source checks, and the tests with the default features (181 library, 16 integration),
+  without them (180 and 16) and with all features (536 library, 130 desktop, 16 integration). Two parser
+  tests with a limit in seconds failed at first while other programs kept every core busy, and passed
+  when the load fell.
+- In the `linux/arm64` container: `scripts/linux.sh check`, with the fixes that followed on the same day.
+- `cargo audit` reports the same three warnings as before and no vulnerability.
+- Windows, Intel macOS and Linux x86_64 were not built. `make ci`, `make security` and `make audit` did
+  not run.
