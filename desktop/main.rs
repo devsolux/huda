@@ -210,6 +210,8 @@ struct Desktop {
     quitting: bool,
     /// The Core is being stopped; the desktop quits once it has.
     stopping: Option<mpsc::Receiver<huda::error::Result<()>>>,
+    /// Why the Core was not stopped the last time.
+    stop_failed: Option<huda::error::Error>,
     startup_state: Option<bool>,
     startup_pending: Option<mpsc::Receiver<huda::error::Result<bool>>>,
     shell_status: Text,
@@ -258,6 +260,7 @@ impl Desktop {
             keep_running: background,
             quitting: false,
             stopping: None,
+            stop_failed: None,
             startup_state: None,
             startup_pending: None,
             shell_status: Text::from(&m::LOGIN_UNCHECKED),
@@ -388,6 +391,7 @@ impl Desktop {
         if self.stopping.is_some() {
             return;
         }
+        self.stop_failed = None;
         self.cancellation.store(true, Ordering::Release);
         let client = self.client.clone();
         let context = self.context.clone();
@@ -409,10 +413,10 @@ impl Desktop {
             }
             Ok(Err(error)) => {
                 self.stopping = None;
-                self.results.attention(Text::With(
-                    &m::CORE_STILL_RUNNING,
-                    vec![("error", error.into())],
-                ));
+                // The reason is beside the command, which the tray menu has as well. The answer
+                // on screen stays.
+                self.stop_failed = Some(error);
+                self.tab = Tab::Settings;
                 shell::show(context);
             }
             Err(mpsc::TryRecvError::Disconnected) => self.stopping = None,
@@ -549,6 +553,7 @@ fn helper_error(stderr: &[u8], setup: Setup) -> huda::error::Error {
 }
 impl eframe::App for Desktop {
     fn logic(&mut self, context: &egui::Context, _: &mut eframe::Frame) {
+        self.keep_running_after_close(context, self.tray.is_some());
         self.poll();
         self.clients.poll();
         if !self.shell_started {
@@ -641,21 +646,23 @@ impl eframe::App for Desktop {
         let _ = self.tray.take(); // Release only the desktop's tray, not a shared Core.
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        let context = ui.ctx().clone();
-        // Hidden eframe logic retains the last shown frame's input. Handle close only in
-        // a fresh UI pass, otherwise a tray Show event could immediately hide it again.
-        if !self.quitting
-            && self.keep_running
-            && self.tray.is_some()
-            && context.input(|input| input.viewport().close_requested())
-        {
-            context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            shell::background(&context);
-        }
         self.body(ui);
     }
 }
 impl Desktop {
+    /// Keeps Huda in the tray when its window is closed. This belongs to `logic`, because eframe
+    /// runs nothing else for a minimized window, which can be closed from the taskbar, and closes
+    /// the app unless this pass says otherwise. Each close request is in the input of one pass.
+    fn keep_running_after_close(&self, context: &egui::Context, tray: bool) {
+        if !self.quitting
+            && self.keep_running
+            && tray
+            && context.input(|input| input.viewport().close_requested())
+        {
+            context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            shell::background(context);
+        }
+    }
     /// Puts the window and the native menus in the language that applies now. The views keep
     /// their state: only their words and their direction change.
     fn show_language(&mut self, context: &egui::Context) {
@@ -1339,6 +1346,11 @@ impl Desktop {
                     |ui| {
                         widgets::row_title(ui, t.get(&m::QUIT_WITH_CORE));
                         widgets::row_detail(ui, t.get(&m::QUIT_WITH_CORE_DETAIL));
+                        if let Some(error) = &self.stop_failed {
+                            let error = t.error(error);
+                            let text = t.with(&m::CORE_STILL_RUNNING, &[("error", &error)]);
+                            widgets::row_caution(ui, widgets::Tone::Attention, &text);
+                        }
                     },
                     |ui| {
                         let idle = self.stopping.is_none();

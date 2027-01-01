@@ -265,6 +265,59 @@ fn a_setting_is_a_switch_that_reports_its_state() {
 }
 
 #[test]
+fn a_core_that_does_not_stop_says_so_where_it_was_asked_to_and_keeps_the_answer() {
+    let mut app = App::new();
+    app.desktop.results.set(Ok(crate::graph::fixture()));
+    app.desktop.tab = Tab::Space;
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let busy = huda::error::Error::new("CORE_BUSY", "Try again");
+    sender.send(Err(busy)).unwrap();
+    app.desktop.stopping = Some(receiver);
+    let context = app.context.clone();
+    app.desktop.poll_stopping(&context);
+    // The tray menu has the command too, so the page with the reason comes to the front.
+    assert!(app.desktop.tab == Tab::Settings);
+    let (tree, _) = app.tree();
+    let reason = "The Core is still running. CORE_BUSY: Try again";
+    assert!(position(&tree, reason) > position(&tree, "Quit Huda"));
+    assert!(!app.desktop.results.is_empty());
+    assert_eq!(app.desktop.results.shown(), "", "the answer is still there");
+}
+
+#[test]
+fn closing_the_window_keeps_huda_in_the_tray_also_while_it_is_minimized() {
+    let mut app = App::new();
+    app.desktop.keep_running = true;
+    let closed = |minimized| {
+        let window = egui::ViewportInfo {
+            events: vec![egui::ViewportEvent::Close],
+            minimized: Some(minimized),
+            ..Default::default()
+        };
+        egui::RawInput {
+            viewports: std::iter::once((egui::ViewportId::ROOT, window)).collect(),
+            ..Default::default()
+        }
+    };
+    // eframe runs nothing but `logic` for a window that nobody sees.
+    let stays = |app: &App, minimized, tray| {
+        let output = app.context.run_logic(&closed(minimized), |context| {
+            app.desktop.keep_running_after_close(context, tray);
+        });
+        let commands = output.viewport_commands.get(&egui::ViewportId::ROOT);
+        commands.is_some_and(|all| all.contains(&egui::ViewportCommand::CancelClose))
+    };
+    assert!(stays(&app, false, true));
+    assert!(stays(&app, true, true));
+    assert!(!stays(&app, true, false), "no tray to come back from");
+    app.desktop.keep_running = false;
+    assert!(!stays(&app, true, true));
+    app.desktop.keep_running = true;
+    app.desktop.quitting = true;
+    assert!(!stays(&app, true, true));
+}
+
+#[test]
 fn a_sheet_is_a_modal_dialog_and_focus_lands_on_cancel() {
     let mut app = App::new();
     let rows = clients();
