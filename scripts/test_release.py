@@ -71,6 +71,8 @@ class Sandbox(unittest.TestCase):
 
     def stand_in(self, name: str, code: str) -> None:
         """A program that records how it is called and then runs `code`."""
+        if sys.platform == "win32":
+            self.skipTest(f"the stand-in for {name} is a script, which Windows does not find as a program")
         path = self.bin / name
         path.write_text(f"#!{sys.executable} -IS\n" + textwrap.dedent("""\
             import json, os, pathlib, sys
@@ -574,7 +576,6 @@ class SignatureStrengthTests(Sandbox):
                     else:
                         check_package.check_previous("macos-aarch64", planned, "devsolux/huda")
 
-    @unittest.skipIf(sys.platform == "win32", "the stand-in for gh is a script")
     def test_the_published_app_is_found_under_its_old_name_too(self):
         self.stand_in("gh", "print(os.environ['FAKE_RELEASES'] if args[0] == 'api' else '')")
 
@@ -598,7 +599,6 @@ class SignatureStrengthTests(Sandbox):
                 self.assertEqual(check_package.published_app(target, "devsolux/huda", self.base), expected)
 
 
-@unittest.skipIf(sys.platform == "win32", "the stand-in for Inno Setup is a script")
 class WindowsPackageTests(Sandbox):
     def setUp(self):
         super().setUp()
