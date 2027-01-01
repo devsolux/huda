@@ -182,7 +182,7 @@ impl Condition {
                 _ => Unknown,
             },
             Self::Eq { key, value } | Self::Neq { key, value } => match facts.get(key) {
-                Some(Fact::Present(actual)) if actual.type_name() == value.type_name() => {
+                Some(Fact::Present(actual)) if comparable(actual, value) => {
                     let t = if actual == value { True } else { False };
                     if matches!(self, Self::Neq { .. }) {
                         not(t)
@@ -192,12 +192,20 @@ impl Condition {
                 }
                 _ => Unknown,
             },
-            // Like Eq, a comparison with no value of the fact's type stays UNKNOWN.
+            // Like Eq, a comparison with no value of the fact's type stays UNKNOWN, and so does
+            // one with an amount in another unit, which may be the same.
             Self::In { key, values } => match facts.get(key) {
-                Some(Fact::Present(actual))
-                    if values.iter().any(|v| v.type_name() == actual.type_name()) =>
-                {
-                    if values.contains(actual) { True } else { False }
+                Some(Fact::Present(actual)) if values.contains(actual) => True,
+                Some(Fact::Present(actual)) => {
+                    let mut same_type = values
+                        .iter()
+                        .filter(|v| v.type_name() == actual.type_name())
+                        .peekable();
+                    if same_type.peek().is_some() && same_type.all(|v| comparable(actual, v)) {
+                        False
+                    } else {
+                        Unknown
+                    }
                 }
                 _ => Unknown,
             },
@@ -223,5 +231,14 @@ impl Condition {
                 if ok { True } else { False }
             }
         }
+    }
+}
+
+/// Whether two values can be told equal or not. Huda converts no units, so `5 km` and `5000 m`
+/// are neither.
+fn comparable(a: &Literal, b: &Literal) -> bool {
+    match (a, b) {
+        (Literal::Quantity { unit: a, .. }, Literal::Quantity { unit: b, .. }) => a == b,
+        _ => a.type_name() == b.type_name(),
     }
 }

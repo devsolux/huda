@@ -6,7 +6,7 @@ A direct assertion has real authenticated origin, actor scope, status, epistemic
 
 Multiple assertions can share one canonical relation. Withdrawal changes only owned assertions and appends history. Caller-visible relation versions are fingerprints of only the caller-visible assertion versions; global hidden assertion-set IDs are not returned. Relation/history queries filter assertions first. Public transaction ticks may expose coarse profile activity; strict timing/side-channel noninterference is not a qualified claim.
 
-Conditions support bounded `true`, `false`, `all`, `any`, `not`, `eq`, `neq`, `in`, `gt`, `gte`, `lt`, `lte`, `exists` with TRUE/FALSE/UNKNOWN. Unknown facts are distinct from authoritative absence. Unsupported ordering (for example numeric decimal strings) remains UNKNOWN. Domain conditions never create authenticated scopes or provider permissions.
+Conditions support bounded `true`, `false`, `all`, `any`, `not`, `eq`, `neq`, `in`, `gt`, `gte`, `lt`, `lte`, `exists` with TRUE/FALSE/UNKNOWN. Unknown facts are distinct from authoritative absence. Unsupported ordering (for example numeric decimal strings) remains UNKNOWN, and so does a comparison of quantities in different units. Domain conditions never create authenticated scopes or provider permissions.
 
 Valid time uses half-open millisecond intervals. Unknown bounds are not replaced with the current date. Polarity/modality and conflict disclosures affect coverage. Persistent `inferred` is rejected in Rust and SQL until dependency/invalidation lifecycle is qualified. No path is silently published as a direct relation.
 

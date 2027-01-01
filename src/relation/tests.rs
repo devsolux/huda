@@ -1193,6 +1193,32 @@ fn membership_of_another_literal_type_is_unknown() {
         Truth::False
     );
 }
+#[test]
+fn amounts_in_different_units_are_not_told_apart() {
+    let distance = |amount: &str, unit: &str| Literal::Quantity {
+        amount: amount.into(),
+        unit: unit.into(),
+    };
+    let facts = BTreeMap::from([("distance".into(), Fact::Present(distance("5000", "m")))]);
+    let key = || "distance".to_owned();
+    let (eq, neq) = (
+        |value| Condition::Eq { key: key(), value }.evaluate(&facts),
+        |value| Condition::Neq { key: key(), value }.evaluate(&facts),
+    );
+    let within = |values| {
+        let key = key();
+        Condition::In { key, values }.evaluate(&facts)
+    };
+    assert_eq!(eq(distance("5", "km")), Truth::Unknown);
+    assert_eq!(neq(distance("5", "km")), Truth::Unknown);
+    assert_eq!(eq(distance("5000", "m")), Truth::True);
+    assert_eq!(neq(distance("5", "m")), Truth::True);
+    let (near, far) = (distance("5", "km"), distance("9", "m"));
+    assert_eq!(within(vec![near.clone()]), Truth::Unknown);
+    assert_eq!(within(vec![far.clone(), near.clone()]), Truth::Unknown);
+    assert_eq!(within(vec![near, distance("5000", "m")]), Truth::True);
+    assert_eq!(within(vec![far]), Truth::False);
+}
 struct CompoundCitationFixture;
 impl LocalLlm for CompoundCitationFixture {
     fn available(&self) -> bool {
