@@ -39,8 +39,13 @@ be absent. UI callbacks wake the eframe event loop, and hidden stale input is no
 re-handle a close event.
 
 The Windows pipe rejects remote clients, checks kernel-provided peer PID/SID before sending
-a credential, disables client impersonation, and uses the first-instance flag to reject name
-squatting. Pending overlapped I/O is cancelled and drained before borrowed buffers are freed.
+a credential, and disables client impersonation. Pipe names are public on the computer and the first
+user to create one has it, so a name others can work out would let them keep the Core from listening.
+Each Core therefore makes up a name from 32 random bytes when it starts, creates the pipe with the
+first-instance flag and then writes the name to `core.pipe` in the private profile folder, where
+clients read it. The name can be seen while that Core runs, when its DACL keeps others from adding an
+instance, and it is not used again. A client that finds another user's pipe under a name left behind
+sends nothing and takes it for no Core. Pending overlapped I/O is cancelled and drained before borrowed buffers are freed.
 These are source controls, not a tested security guarantee. No unsafe Send implementation is
 added to make pending native operations transferable.
 

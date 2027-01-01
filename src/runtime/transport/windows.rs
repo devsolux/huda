@@ -1,5 +1,6 @@
 //! Private local Windows byte pipes. Every pending OVERLAPPED operation is drained
 //! before its buffer, event or OVERLAPPED allocation can be dropped.
+use super::pipe_name;
 use crate::error::{Error, Result, require};
 use crate::runtime::{Profile, windows_security as security};
 use std::cell::Cell;
@@ -13,9 +14,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
-    ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING,
+    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
@@ -28,12 +29,13 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
-fn name(profile: &Profile) -> Result<Vec<u16>> {
-    security::wide(OsStr::new(&format!(
-        r"\\.\pipe\{}-{}",
-        crate::APP_ID,
-        profile.fingerprint()
-    )))
+fn full_name(name: &str) -> Result<Vec<u16>> {
+    let path = format!(r"\\.\pipe\{}-{name}", crate::APP_ID);
+    security::wide(OsStr::new(&path))
+}
+/// The client then starts a Core, which listens under a name of its own.
+fn no_core(message: &'static str) -> Error {
+    Error::new("CORE_UNAVAILABLE", message)
 }
 fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
@@ -122,7 +124,9 @@ impl Stream {
         }
     }
     pub(in crate::runtime) fn connect(profile: &Profile) -> Result<Self> {
-        let name = name(profile)?;
+        let name = pipe_name::published(profile)?
+            .ok_or_else(|| no_core("No Core has listened for this profile yet"))?;
+        let name = full_name(&name)?;
         // SECURITY_IDENTIFICATION prevents a server from impersonating this client.
         // The client still authenticates the server's OS SID before sending any credential.
         // SAFETY: terminated name, no borrowed security descriptor, result owned below.
@@ -138,17 +142,22 @@ impl Stream {
             )
         };
         match owned(handle) {
-            Ok(pipe) => Ok(Self::new(pipe, false)),
+            Ok(pipe) => {
+                let stream = Self::new(pipe, false);
+                // The name a Core used was visible while it ran, and after it ends anyone can
+                // take it. Another user's pipe there is no Core, and it is sent nothing.
+                stream
+                    .verify_peer()
+                    .map_err(|_| no_core("Another program answers under an old pipe name"))?;
+                Ok(stream)
+            }
             Err(error)
                 if matches!(
                     error.raw_os_error().map(|n| n as u32),
-                    Some(ERROR_FILE_NOT_FOUND) | Some(ERROR_PIPE_BUSY)
+                    Some(ERROR_FILE_NOT_FOUND | ERROR_PIPE_BUSY | ERROR_ACCESS_DENIED)
                 ) =>
             {
-                Err(Error::new(
-                    "CORE_UNAVAILABLE",
-                    "Private Core pipe is not ready",
-                ))
+                Err(no_core("Private Core pipe is not ready"))
             }
             Err(error) => Err(error.into()),
         }
@@ -296,10 +305,9 @@ struct Pending {
     waiting: bool,
 }
 impl Pending {
-    fn new(profile: &Profile, first: bool) -> Result<Self> {
+    fn new(name: &[u16], first: bool) -> Result<Self> {
         let descriptor = security::Descriptor::private(false)?;
         let attributes = descriptor.attributes();
-        let name = name(profile)?;
         let flags = PIPE_ACCESS_DUPLEX
             | FILE_FLAG_OVERLAPPED
             | if first {
@@ -380,27 +388,69 @@ impl Drop for Pending {
     }
 }
 pub(in crate::runtime) struct Listener {
-    profile: Profile,
+    name: Vec<u16>,
     pending: Pending,
 }
 impl Listener {
     pub(in crate::runtime) fn bind(profile: &Profile) -> Result<Self> {
-        // FILE_FLAG_FIRST_PIPE_INSTANCE makes name squatting a hard error, not a fallback.
-        Ok(Self {
-            profile: profile.clone(),
-            pending: Pending::new(profile, true)?,
-        })
+        // The calling App already holds the profile's writer lease, so no other Core binds here.
+        // FILE_FLAG_FIRST_PIPE_INSTANCE makes a name that is taken a hard error, not a fallback.
+        let name = pipe_name::fresh()?;
+        let listener = Self {
+            pending: Pending::new(&full_name(&name)?, true)?,
+            name: full_name(&name)?,
+        };
+        pipe_name::publish(profile, &name)?;
+        Ok(listener)
     }
     pub(in crate::runtime) fn accept(&mut self) -> io::Result<Stream> {
         if !self.pending.ready()? {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         // Keep an instance alive continuously; do not release/reclaim the pipe name per request.
-        let next = Pending::new(&self.profile, false).map_err(io::Error::other)?;
+        let next = Pending::new(&self.name, false).map_err(io::Error::other)?;
         let mut completed = std::mem::replace(&mut self.pending, next);
         completed
             .stream
             .take()
             .ok_or_else(|| io::ErrorKind::NotConnected.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connects(profile: &Profile, listener: &mut Listener) {
+        let client = Stream::connect(profile).unwrap();
+        client.verify_peer().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Err(error) = listener.accept() {
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+            assert!(Instant::now() < deadline, "the client was not accepted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_name_that_someone_else_holds_keeps_no_core_from_listening() {
+        let temporary = tempfile::tempdir().unwrap();
+        let profile = Profile::new(temporary.path().join("profile")).unwrap();
+        let unavailable = |profile: &Profile| Stream::connect(profile).err().unwrap().code;
+        assert_eq!(unavailable(&profile), "CORE_UNAVAILABLE");
+        // Whoever knows the profile's path could work out the name that a Core used to have.
+        let guessed = full_name(&profile.fingerprint()).unwrap();
+        let _guessed = Pending::new(&guessed, true).unwrap();
+        let mut core = Listener::bind(&profile).unwrap();
+        connects(&profile, &mut core);
+        // The name was visible while the Core ran. It is taken as soon as that Core has ended.
+        let seen = core.name.clone();
+        assert!(Pending::new(&seen, true).is_err());
+        drop(core);
+        assert_eq!(unavailable(&profile), "CORE_UNAVAILABLE");
+        let _seen = Pending::new(&seen, true).unwrap();
+        let mut next = Listener::bind(&profile).unwrap();
+        assert_ne!(next.name, seen);
+        connects(&profile, &mut next);
     }
 }

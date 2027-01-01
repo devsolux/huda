@@ -3,6 +3,8 @@
 mod unix;
 #[cfg(unix)]
 pub(super) use unix::{Listener, Stream};
+#[cfg(any(windows, test))]
+mod pipe_name;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -156,14 +158,5 @@ mod tests {
         drop(desktop);
         let _again = profile.desktop_lease().unwrap();
         assert!(!profile.database().exists());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_pipe_name_cannot_be_rebound_while_listener_is_alive() {
-        let temporary = tempfile::tempdir().unwrap();
-        let profile = Profile::new(temporary.path().join("profile")).unwrap();
-        let _listener = Listener::bind(&profile).unwrap();
-        assert!(Listener::bind(&profile).is_err());
     }
 }

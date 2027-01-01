@@ -5,22 +5,6 @@ migration, a change of published identity, or native qualification on a target t
 cannot test locally. Each entry gives the evidence, the options and a recommendation, and
 waits for a maintainer decision. Nothing here is a qualified result.
 
-## 4. Windows named-pipe squatting
-
-- **Evidence:** the pipe name `\\.\pipe\com.devsolux.huda-<profile fingerprint>`
-  (`src/runtime/transport/windows.rs`) is derived from the profile path. Any local user can
-  compute it and create it first. The Core then fails to bind (`FILE_FLAG_FIRST_PIPE_INSTANCE`),
-  so this is a cross-user denial of service. It fails closed: the client's SID check prevents
-  credential disclosure.
-- **Options:**
-  - Add an unguessable nonce to the pipe name, kept in a DACL-private file in the profile and
-    read by clients before they connect.
-  - Accept the fail-closed denial of service and document it in the threat model.
-- **Constraint:** this changes the Windows transport and needs native Windows race and DACL
-  testing.
-- **Recommendation:** the nonce file, implemented together with the outstanding native Windows
-  pipe qualification.
-
 ## 9. MCP clients that open with `initialize`
 
 - **Evidence:** measured on 2026-11-06 in a disposable home and profile. Claude Code 2.1.282
