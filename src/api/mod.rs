@@ -387,6 +387,7 @@ impl App {
                                     language,
                                     relative_path,
                                     root_namespace,
+                                    &|| caller.check(),
                                 )?,
                                 "tree-sitter-syntax-v1",
                                 "specialized_adapter",

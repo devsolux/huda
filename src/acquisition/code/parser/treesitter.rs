@@ -24,6 +24,28 @@ pub struct ParsedNode {
     pub is_test: bool,
 }
 
+/// The nodes read so far. Names are resolved by reading the scopes around them, so a file of
+/// nothing but small functions costs the square of its size. `checkpoint` ends that when the
+/// caller's deadline is over or the caller cancelled.
+struct Extraction<'a> {
+    nodes: Vec<ParsedNode>,
+    checkpoint: &'a dyn Fn() -> crate::error::Result<()>,
+    stopped: Option<crate::error::Error>,
+}
+
+impl Extraction<'_> {
+    fn stopped(&mut self) -> bool {
+        if self.stopped.is_none() {
+            self.stopped = (self.checkpoint)().err();
+        }
+        self.stopped.is_some()
+    }
+
+    fn push(&mut self, node: ParsedNode) {
+        self.nodes.push(node);
+    }
+}
+
 thread_local! {
     static PARSER_CACHE: RefCell<HashMap<String, tree_sitter::Parser>> = RefCell::new(HashMap::new());
 }
@@ -493,16 +515,26 @@ fn parse_with_deadline(
 
 pub fn parse_code(source: &str, language: &str) -> Result<Vec<ParsedNode>> {
     let tree = parse_tree(source, language)?;
-    Ok(extract_nodes_from_tree(&tree, source, language))
+    Ok(extract_nodes_from_tree(
+        &tree,
+        source,
+        language,
+        &|| Ok(()),
+    )?)
 }
 
-/// Extract nodes from a pre-parsed tree (avoids re-parsing).
+/// Extract nodes from a pre-parsed tree (avoids re-parsing). An error of `checkpoint` ends it.
 pub fn extract_nodes_from_tree(
     tree: &tree_sitter::Tree,
     source: &str,
     language: &str,
-) -> Vec<ParsedNode> {
-    let mut nodes = Vec::new();
+    checkpoint: &dyn Fn() -> crate::error::Result<()>,
+) -> crate::error::Result<Vec<ParsedNode>> {
+    let mut results = Extraction {
+        nodes: Vec::new(),
+        checkpoint,
+        stopped: None,
+    };
     let config = LanguageConfig::for_language(language);
     let root = tree.root_node();
     let file_is_test = config.has_test_attributes && inner_cfg_requires_test(&root, source);
@@ -512,11 +544,14 @@ pub fn extract_nodes_from_tree(
         language,
         &config,
         None,
-        &mut nodes,
+        &mut results,
         0,
         file_is_test,
     );
-    nodes
+    match results.stopped {
+        Some(error) => Err(error),
+        None => Ok(results.nodes),
+    }
 }
 
 /// Check if a node has a preceding test attribute: a harness attribute
@@ -685,11 +720,11 @@ fn extract_nodes(
     language: &str,
     config: &LanguageConfig,
     parent_class: Option<&str>,
-    results: &mut Vec<ParsedNode>,
+    results: &mut Extraction,
     depth: usize,
     in_test_context: bool,
 ) {
-    if depth > MAX_AST_DEPTH {
+    if depth > MAX_AST_DEPTH || results.stopped() {
         return;
     }
     let kind = node.kind();
@@ -897,6 +932,9 @@ fn extract_nodes(
         // A single declaration may contain multiple arrow functions.
         "lexical_declaration" | "variable_declaration" => {
             for mut parsed in extract_named_arrows(&node, source) {
+                if results.stopped() {
+                    return;
+                }
                 parsed.is_test = node_is_test;
                 if parsed.node_type == "function"
                     && let Some(q) = js_returned_member(&node, &parsed.name, source)
@@ -1333,7 +1371,7 @@ fn extract_nodes(
                 // the relation walk puts in `self`/`Self` payloads and
                 // trait-impl heritage (see `rust_impl_type_name`).
                 let impl_name = super::rust_impl_type_name(node_text(&type_node, source));
-                let first_child = results.len();
+                let first_child = results.nodes.len();
                 extract_children(
                     node,
                     source,
@@ -1345,7 +1383,12 @@ fn extract_nodes(
                     node_is_test,
                 );
                 if let Some(param) = rust_blanket_impl_param(&node, &type_node, source) {
-                    mark_rust_blanket_methods(&node, source, param, &mut results[first_child..]);
+                    mark_rust_blanket_methods(
+                        &node,
+                        source,
+                        param,
+                        &mut results.nodes[first_child..],
+                    );
                 }
                 return;
             }
@@ -1532,7 +1575,7 @@ fn extract_children(
     language: &str,
     config: &LanguageConfig,
     parent_class: Option<&str>,
-    results: &mut Vec<ParsedNode>,
+    results: &mut Extraction,
     depth: usize,
     in_test_context: bool,
 ) {
@@ -2845,7 +2888,8 @@ fn real_raw_pointer(x: u8) -> *const u8 { &raw const x }
             "ERROR nodes in: {}",
             tree.root_node().to_sexp()
         );
-        let names: Vec<String> = extract_nodes_from_tree(&tree, source, "rust")
+        let names: Vec<String> = extract_nodes_from_tree(&tree, source, "rust", &|| Ok(()))
+            .unwrap()
             .into_iter()
             .filter(|n| n.node_type == "function")
             .map(|n| n.name)
@@ -5291,6 +5335,22 @@ impl Open {
                 ("open_m", false),
             ],
         );
+    }
+
+    // The same for a pattern: what a parameter list binds is asked for every function that is
+    // assigned to a member, and 30,000 levels (60 KB) ended the process in a debug build.
+    #[test]
+    fn a_deeply_nested_parameter_does_not_overflow_the_stack() {
+        for (open, close) in [("[", "]"), ("{a:", "}")] {
+            let depth = 20_000;
+            let code = format!(
+                "function f({}x{}) {{ a.b = () => 0; }}",
+                open.repeat(depth),
+                close.repeat(depth)
+            );
+            let nodes = parse_code(&code, "javascript").unwrap();
+            assert!(nodes.iter().any(|n| n.name == "f"));
+        }
     }
 
     // A `cfg` nested past any real use must not recurse without bound: a stack

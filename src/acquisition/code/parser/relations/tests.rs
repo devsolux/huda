@@ -1284,7 +1284,9 @@ app.get('/users', async (req, res) => {
         &tree,
         code,
         "typescript",
-    );
+        &|| Ok(()),
+    )
+    .unwrap();
     assert!(
         nodes
             .iter()

@@ -18,6 +18,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::{NamedChildAt, node_text};
+use crate::acquisition::code::semantics::MAX_RELATION_DEPTH;
 
 pub(super) const MEMBER_META: &str = crate::acquisition::code::semantics::CALL_META_MEMBER;
 
@@ -789,8 +790,16 @@ fn hoisted_var(
 
 /// Whether a binding pattern (a declarator name, a parameter list, a catch
 /// parameter) binds `name`. Over-inclusive on purpose: a default value that
-/// mentions `name` counts, which only leaves a call bare.
+/// mentions `name` counts, which only leaves a call bare. So does a pattern
+/// nested past `MAX_RELATION_DEPTH`, where untrusted nesting stops.
 fn binds(pattern: tree_sitter::Node, name: &str, source: &str) -> bool {
+    binds_within(pattern, name, source, 0)
+}
+
+fn binds_within(pattern: tree_sitter::Node, name: &str, source: &str, depth: usize) -> bool {
+    if depth > MAX_RELATION_DEPTH {
+        return true;
+    }
     match pattern.kind() {
         "identifier" | "shorthand_property_identifier_pattern" => {
             node_text(&pattern, source) == name
@@ -798,12 +807,12 @@ fn binds(pattern: tree_sitter::Node, name: &str, source: &str) -> bool {
         // `{ key: value }`: the key names a property, not a binding.
         "pair_pattern" => pattern
             .child_by_field_name("value")
-            .is_some_and(|v| binds(v, name, source)),
+            .is_some_and(|v| binds_within(v, name, source, depth + 1)),
         // TS type annotations bind nothing.
         "type_annotation" => false,
         _ => (0..pattern.named_child_count())
             .filter_map(|i| pattern.named_child_at(i))
-            .any(|c| binds(c, name, source)),
+            .any(|c| binds_within(c, name, source, depth + 1)),
     }
 }
 

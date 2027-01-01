@@ -30,8 +30,15 @@ pub const SUPPORTED_LANGUAGES: &[&str] = &[
 ];
 
 /// This conservative mapping publishes only syntactic definition membership. Parsed call,
-/// inheritance and reference candidates are NOT promoted to accepted cross-file facts.
-pub fn extract(source: &str, language: &str, path: &str, namespace: &str) -> Result<ExtractedData> {
+/// inheritance and reference candidates are NOT promoted to accepted cross-file facts. An error
+/// of `checkpoint` ends the extraction.
+pub fn extract(
+    source: &str,
+    language: &str,
+    path: &str,
+    namespace: &str,
+    checkpoint: &dyn Fn() -> Result<()>,
+) -> Result<ExtractedData> {
     require(
         source.len() <= 262_144,
         "LIMIT_EXCEEDED",
@@ -65,7 +72,7 @@ pub fn extract(source: &str, language: &str, path: &str, namespace: &str) -> Res
         "SOURCE_FAILED",
         "Malformed code is not qualified for automatic syntactic publication",
     )?;
-    let nodes = parser::treesitter::extract_nodes_from_tree(&tree, source, language);
+    let nodes = parser::treesitter::extract_nodes_from_tree(&tree, source, language, checkpoint)?;
     let file = EntityInput {
         namespace: namespace.into(),
         kind: "code_file".into(),
@@ -171,6 +178,29 @@ pub fn definition_type() -> RelationType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn extract(source: &str, language: &str, path: &str, namespace: &str) -> Result<ExtractedData> {
+        super::extract(source, language, path, namespace, &|| Ok(()))
+    }
+    #[test]
+    fn an_extraction_ends_when_its_job_does() {
+        // Each of these reads the whole file again, which took minutes for a file of this size.
+        let assigned = "a.b=()=>0;".repeat(20_000);
+        let declared = format!(
+            "function f(){{const {};}}",
+            vec!["a=()=>0"; 20_000].join(",")
+        );
+        for source in [assigned, declared] {
+            let checks = std::cell::Cell::new(0);
+            let checkpoint = || {
+                checks.set(checks.get() + 1);
+                require(checks.get() < 20, "CANCELLED", "Operation was cancelled")
+            };
+            let error =
+                super::extract(&source, "javascript", "m.js", "repo", &checkpoint).unwrap_err();
+            assert_eq!(error.code, "CANCELLED");
+            assert_eq!(checks.get(), 20);
+        }
+    }
     #[test]
     fn no_filesystem_capability() {
         for p in ["../secret", "/secret", "C:/secret", "x\\y"] {
