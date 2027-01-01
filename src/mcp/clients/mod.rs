@@ -29,9 +29,9 @@ const SERVER_NAME: &str = "Huda";
 const CLIENT_FLAG: &str = "--client";
 const BOM: char = '\u{feff}';
 
-/// What a person has to know about every row, until the open decision about older clients is
-/// settled: a configured client can still fail, and the file cannot show it.
-pub const PROTOCOL_NOTE: &str = "Huda speaks only MCP 2026-07-28. A client that opens with `initialize` is refused and shows Huda as failed; its row says so after its first attempt.";
+/// What a person has to know about every row: a configured client can still fail, and the file
+/// cannot show it.
+pub const PROTOCOL_NOTE: &str = "Huda speaks MCP 2026-07-28, and with clients that open with `initialize` also 2025-11-25, 2025-06-18 and 2024-11-05. An entry in a client's file does not show that the client works. Its row shows that after its first tool call.";
 
 fn invalid_config() -> Error {
     Error::new(

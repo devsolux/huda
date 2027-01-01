@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A busy client calls many times a minute; the file only has to answer "when, roughly".
 const QUIET_MS: u64 = 60_000;
 
-/// When a client last used Huda, and when Huda last refused its handshake. Milliseconds since 1970.
+/// When a client last used Huda, and when Huda last refused the protocol version it asked for.
+/// Milliseconds since 1970.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Activity {
     pub used_ms: Option<u64>,
@@ -23,7 +24,7 @@ pub struct Activity {
 }
 
 impl Activity {
-    /// Whether the latest thing seen of this client is a refused handshake.
+    /// Whether the latest thing seen of this client is a refusal.
     pub fn is_refused(&self) -> bool {
         self.refused_ms > self.used_ms
     }
@@ -89,9 +90,16 @@ impl Observer {
         }
     }
 
-    /// The client opened with a handshake Huda refuses.
+    /// The client asked for a protocol version Huda does not serve.
     pub fn refused(&self) {
         self.record(|activity, now| activity.refused_ms = Some(now));
+    }
+
+    /// The client opened a connection Huda serves, so an earlier refusal no longer says how it is.
+    pub fn opened(&self) {
+        if read(&self.profile, self.client).refused_ms.is_some() {
+            self.record(|activity, _| activity.refused_ms = None);
+        }
     }
 }
 
@@ -130,6 +138,17 @@ mod tests {
         let activity = read(&profile, ClientId::Cursor);
         assert!(activity.used_ms.is_some());
         assert!(!activity.is_refused());
+    }
+
+    #[test]
+    fn a_served_connection_ends_an_earlier_refusal_and_is_no_use_yet() {
+        let (_folder, profile) = profile();
+        let observer = Observer::new(&profile, "cursor").unwrap();
+        observer.opened();
+        assert_eq!(std::fs::read_dir(profile.directory()).unwrap().count(), 0);
+        observer.refused();
+        observer.opened();
+        assert_eq!(read(&profile, ClientId::Cursor), Activity::default());
     }
 
     #[test]

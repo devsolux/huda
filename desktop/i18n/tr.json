@@ -205,7 +205,7 @@
     "other": "{count} gün önce"
   },
   "client.used": "Son kullanım: {when}.",
-  "client.refused": "Reddedildi: {when}. Bu istemci, Huda’nın sunduğu tek sürüm olan MCP 2026-07-28’i konuşmuyor.",
+  "client.refused": "Reddedildi: {when}. Bu istemci, Huda’nın sunmadığı bir MCP sürümü istedi.",
   "client.unused": "Bitirmek için istemciyi yeniden başlat. Huda’yı henüz kullanmadı.",
   "client.stale": "Kayıt başka bir kurulumu, profili veya istemciyi başlatıyor.",
   "clients.entry_hint": "Bir kayıtta komut bulunur, gizli bilgi bulunmaz: Huda’yı istemcinin kendisi başlatır, Huda da kimlik bilgisini sistemin parola kasasından okur.",
@@ -284,7 +284,7 @@
   "status.rejected": "Reddedildi",
   "status.superseded": "Yerini yenisi aldı",
   "status.none": "Beyan yok",
-  "clients.protocol": "Huda yalnızca MCP 2026-07-28 konuşur. `initialize` ile başlayan bir istemci reddedilir ve Huda’yı başarısız gösterir. İlk denemesinden sonra bu, istemcinin satırında yazar.",
+  "clients.protocol": "Huda, MCP 2026-07-28 konuşur; `initialize` ile başlayan istemcilerle 2025-11-25, 2025-06-18 ve 2024-11-05 de konuşur. İstemcinin dosyasındaki kayıt, istemcinin çalıştığını göstermez. Bunu ilk araç çağrısından sonra istemcinin satırı gösterir.",
   "clients.other": "Başka MCP istemcisi",
   "clients.name.chatgpt": "ChatGPT masaüstü ve Codex",
   "clients.name.vs_code": "Copilot ile VS Code",

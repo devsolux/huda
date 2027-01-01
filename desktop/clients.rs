@@ -588,7 +588,7 @@ mod tests {
             refused_ms: Some(NOW - MINUTE),
         };
         let text = detail(&en(), &row(ClientState::Configured, refused), NOW);
-        assert!(text.contains("2026-07-28"), "{text}");
+        assert!(text.contains("Refused"), "{text}");
         let works = Activity {
             used_ms: Some(NOW),
             refused_ms: Some(NOW - MINUTE),

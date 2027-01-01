@@ -84,7 +84,7 @@ pub struct ClientStatus {
     pub link: Option<&'static str>,
     /// The client's own command makes the change, so the file is only read.
     pub uses_command: bool,
-    /// When this client last called a tool, and when Huda last refused its handshake.
+    /// When this client last called a tool, and when Huda last refused its version.
     pub activity: Activity,
 }
 

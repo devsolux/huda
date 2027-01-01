@@ -1,6 +1,6 @@
 //! The real `huda` binary, connected to clients below a temporary home. It starts exactly what a
 //! client's file holds and speaks to it as a client does. No client, Core, model or OS secret
-//! store is involved: `server/discover` and refused handshakes need none of them.
+//! store is involved: opening a connection and listing the tools need none of them.
 #![cfg(target_os = "macos")]
 use serde_json::{Value, json};
 use std::fs;
@@ -86,12 +86,25 @@ fn discover() -> Value {
     json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": huda::mcp::request_meta()}})
 }
 
+/// How a client of an earlier version opens a connection.
 fn initialize() -> Value {
     json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
         "protocolVersion": "2025-11-25",
         "capabilities": {},
         "clientInfo": {"name": "test", "version": "1"},
     }})
+}
+
+/// A request of the older form, which names no version.
+fn plain(id: u64, method: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": method})
+}
+
+/// A request in a version that names itself in each request and that Huda does not know.
+fn of_another_version() -> Value {
+    let mut request = discover();
+    request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = "2099-01-01".into();
+    request
 }
 
 fn read_json(path: &Path) -> Value {
@@ -135,24 +148,53 @@ fn the_row_says_why_a_configured_client_failed() {
     home.json(&["mcp", "clients", "connect", "cursor", "--yes"]);
     assert_eq!(home.row("cursor")["activity"]["refused_ms"], Value::Null);
     let file = read_json(&home.path(".cursor/mcp.json"));
-    let answers = speak(&home, &file["mcpServers"]["Huda"], &[initialize()]);
-    assert_eq!(answers[0]["error"]["code"], -32601);
+    let server = &file["mcpServers"]["Huda"];
+    let answers = speak(&home, server, &[of_another_version()]);
+    assert_eq!(answers[0]["error"]["code"], -32022);
     let row = home.row("cursor");
     assert_eq!(row["state"], "configured");
     assert!(row["activity"]["refused_ms"].is_u64(), "{row}");
+    // It no longer says so once the client opens a connection that Huda serves.
+    speak(&home, server, &[initialize()]);
+    let activity = &home.row("cursor")["activity"];
+    assert_eq!(activity["refused_ms"], Value::Null);
+    assert_eq!(activity["used_ms"], Value::Null);
+}
+
+#[test]
+fn a_client_that_opens_with_initialize_gets_the_tools() {
+    let home = Home::new();
+    let server = json!({"command": HUDA, "args": ["mcp", "stdio"]});
+    let answers = speak(
+        &home,
+        &server,
+        &[
+            plain(1, "tools/list"),
+            initialize(),
+            plain(2, "ping"),
+            plain(3, "tools/list"),
+            discover(),
+        ],
+    );
+    assert_eq!(answers[0]["error"]["code"], -32602);
+    assert_eq!(answers[1]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(answers[2]["result"], json!({}));
+    assert_eq!(answers[3]["result"]["tools"].as_array().unwrap().len(), 13);
+    let versions = &answers[4]["result"]["supportedVersions"];
+    assert_eq!(versions, &json!(["2026-07-28"]));
 }
 
 #[test]
 fn a_connection_without_a_client_name_serves_and_records_nothing() {
     let home = Home::new();
     let server = json!({"command": HUDA, "args": ["mcp", "stdio"]});
-    let answers = speak(&home, &server, &[initialize()]);
-    assert_eq!(answers[0]["error"]["code"], -32601);
+    let answers = speak(&home, &server, &[of_another_version()]);
+    assert_eq!(answers[0]["error"]["code"], -32022);
     assert_eq!(home.row("cursor")["activity"]["refused_ms"], Value::Null);
     let unknown = json!({"command": HUDA, "args": ["mcp", "stdio", "--client", "../../escape"]});
     assert_eq!(
-        speak(&home, &unknown, &[initialize()])[0]["error"]["code"],
-        -32601
+        speak(&home, &unknown, &[of_another_version()])[0]["error"]["code"],
+        -32022
     );
 }
 

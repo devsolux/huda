@@ -59,7 +59,8 @@ external services unless you explicitly configure and authorize it.
   explicit opt-ins.
 - **Optional local LLM** — a single adapter for a model you configure yourself; graph operations
   work without one.
-- **Model Context Protocol** — a stdio MCP server targeting MCP `2026-07-28`, and OpenAPI `3.1.2`
+- **Model Context Protocol** — a stdio MCP server for MCP `2026-07-28`, which also serves clients
+  that open with `initialize` (`2025-11-25`, `2025-06-18` and `2024-11-05`), and OpenAPI `3.1.2`
   contracts generated from the handler types.
 - **AI client connections** — one list of AI clients with each one's real state, and connect,
   repair and disconnect that show the change first. See [AI clients](#ai-clients-mcp).
@@ -93,9 +94,9 @@ evaluating it.
   Gatekeeper and SmartScreen warn on first launch.
 - Huda contains no updater ([updates](#updates)).
 - MCP over HTTP, some API routes and the remote, macOS and Windows Bridge backends are incomplete.
-- Huda speaks only MCP `2026-07-28`, and Claude Code 2.1.282 still opens with `initialize`, which
-  Huda refuses, so that client cannot use Huda yet. See
-  [open decision 9](docs/open-decisions.md#9-mcp-clients-that-open-with-initialize).
+- Of the AI clients, only Claude Code 2.1.282 has been connected for real, and no tool call from it
+  has been recorded yet. A client that knows only MCP `2025-03-26` may leave, because Huda does not
+  serve that version.
 
 What remains open before a qualified release is listed in the [threat model](docs/threat-model.md)
 and in [open decisions](docs/open-decisions.md).
@@ -260,8 +261,8 @@ Nothing runs on launch, and no MCP tool or REST route reaches this list.
 
 **`configured` means the file holds the right entry, not that the client works.** A row shows use
 only after the client has called a tool, and it says so when Huda refused the client's handshake.
-Huda speaks only MCP `2026-07-28`, so a client that opens with `initialize` fails, as
-[open decision 9](docs/open-decisions.md#9-mcp-clients-that-open-with-initialize) records.
+Huda speaks MCP `2026-07-28`, and the older `2025-11-25`, `2025-06-18` and `2024-11-05` with a client
+that opens with `initialize`. Every version gets the same tools with the same permissions.
 
 Huda changes a client by itself on macOS only; elsewhere each row gives the entry to paste. The
 paths come from vendor documentation, and only Claude Code has been exercised for real. Web apps

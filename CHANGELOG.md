@@ -28,8 +28,8 @@ Huda has not been qualified for security. Try it first with data that you can do
   Arabic. About Huda shows the version that runs and what is new in it, also offline.
 - **For AI clients and scripts.** Huda is an MCP server for the AI clients on your computer, shows the
   real state of each one and connects it on macOS when you agree. The command line program `huda` is in
-  every package, and a local REST interface can be switched on. Huda speaks only MCP `2026-07-28`, so a
-  client that still opens a connection the older way cannot use it yet.
+  every package, and a local REST interface can be switched on. Huda speaks MCP `2026-07-28` and, with
+  clients that still open a connection the older way, also `2025-11-25`, `2025-06-18` and `2024-11-05`.
 - **macOS 13 or newer, Windows and Linux** with glibc 2.39 or newer, each for Intel or AMD and for ARM.
 
 ### If you already have an older Huda

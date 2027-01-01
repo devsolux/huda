@@ -120,7 +120,9 @@ The MCP `2026-07-28` schema is published upstream (`schema/2026-07-28/schema.jso
 `io.modelcontextprotocol/clientCapabilities` in every request `_meta`, requires `resultType` on
 results and `cacheScope`/`ttlMs` on `DiscoverResult` and `ListToolsResult`, and reserves
 `-32022` for unsupported protocol versions. Huda's stdio server and Bridge client follow these
-definitions; the `cacheScope`/`ttlMs` fields were added during the audit. OpenAPI 3.1.2 is the
+definitions; the `cacheScope`/`ttlMs` fields were added during the audit. The server also serves
+clients that open with `initialize` in `2025-11-25`, `2025-06-18` or `2024-11-05`, by the schemas in
+`schema/<version>/schema.ts` ([API contracts](api-contracts.md)). OpenAPI 3.1.2 is the
 published specification at `spec.openapis.org/oas/v3.1.2.html`.
 
 ## Compatibility changes applied

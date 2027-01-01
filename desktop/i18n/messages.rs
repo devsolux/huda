@@ -229,7 +229,7 @@ messages! {
     TIME_HOURS: "time.hours" = "{count} hour ago" | "{count} hours ago";
     TIME_DAYS: "time.days" = "{count} day ago" | "{count} days ago";
     CLIENT_USED: "client.used" = "Last used {when}.";
-    CLIENT_REFUSED: "client.refused" = "Refused {when}: it does not speak MCP 2026-07-28, the only version Huda serves.";
+    CLIENT_REFUSED: "client.refused" = "Refused {when}: it asked for an MCP version that Huda does not serve.";
     CLIENT_UNUSED: "client.unused" = "Restart the client to finish. It has not used Huda yet.";
     CLIENT_STALE: "client.stale" = "The entry starts another install, profile or client.";
     CLIENTS_ENTRY_HINT: "clients.entry_hint" = "An entry holds a command and no secret: the client starts Huda itself, and Huda reads its credential from the OS secret store.";
@@ -354,7 +354,7 @@ known! {
     "status.none" = "No assertion";
 
     // Notes about MCP clients
-    "clients.protocol" = "Huda speaks only MCP 2026-07-28. A client that opens with `initialize` is refused and shows Huda as failed; its row says so after its first attempt.";
+    "clients.protocol" = "Huda speaks MCP 2026-07-28, and with clients that open with `initialize` also 2025-11-25, 2025-06-18 and 2024-11-05. An entry in a client's file does not show that the client works. Its row shows that after its first tool call.";
     "clients.other" = "Other MCP client";
     "clients.name.chatgpt" = "ChatGPT desktop and Codex";
     "clients.name.vs_code" = "VS Code with Copilot";

@@ -216,7 +216,7 @@
     "other": "il y a {count} jours"
   },
   "client.used": "Dernière utilisation : {when}.",
-  "client.refused": "Refusé : {when}. Ce client ne parle pas MCP 2026-07-28, la seule version que Huda propose.",
+  "client.refused": "Refusé : {when}. Ce client a demandé une version de MCP que Huda ne propose pas.",
   "client.unused": "Redémarrez le client pour terminer. Il n’a pas encore utilisé Huda.",
   "client.stale": "L’entrée lance une autre installation, un autre profil ou un autre client.",
   "clients.entry_hint": "Une entrée contient une commande et aucun secret : le client lance lui-même Huda, et Huda lit son identifiant dans le coffre à secrets du système.",
@@ -295,7 +295,7 @@
   "status.rejected": "Rejetée",
   "status.superseded": "Remplacée",
   "status.none": "Aucune assertion",
-  "clients.protocol": "Huda ne parle que MCP 2026-07-28. Un client qui commence par `initialize` est refusé et affiche Huda en échec. Sa ligne l’indique après sa première tentative.",
+  "clients.protocol": "Huda parle MCP 2026-07-28 et, avec les clients qui commencent par `initialize`, aussi 2025-11-25, 2025-06-18 et 2024-11-05. Une entrée dans le fichier d’un client ne montre pas qu’il fonctionne. Sa ligne l’indique après son premier appel d’outil.",
   "clients.other": "Autre client MCP",
   "clients.name.chatgpt": "ChatGPT pour ordinateur et Codex",
   "clients.name.vs_code": "VS Code avec Copilot",
